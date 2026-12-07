@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,12 +14,13 @@ import (
 )
 
 type Route struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Result string `json:"result"`
-	Topic  string `json:"topic"`
-	Intent string `json:"intent"`
-	Source string `json:"source,omitempty"`
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Result  string `json:"result"`
+	Topic   string `json:"topic"`
+	Intent  string `json:"intent"`
+	Source  string `json:"source,omitempty"`
+	Outline string `json:"outline,omitempty"`
 }
 
 type CreateRunInput struct {
@@ -53,9 +55,9 @@ func resolveIntent(input string, fallback func(string) (string, error)) (string,
 
 func mockModelIntent(input string) (string, error) {
 	if strings.Contains(input, "聊天的语气") {
-		return "rewrite",nil
+		return "rewrite", nil
 	}
-	return "unclear",nil
+	return "unclear", nil
 }
 
 func main() {
@@ -65,6 +67,36 @@ func main() {
 		"3": {ID: "3", Status: "failed", Result: "error", Topic: "topic3"},
 	}
 	nextID := 4
+	snapshot, err := loadSnapshot()
+	switch {
+	case os.IsNotExist(err):
+		// 第一次运行，没有快照，使用上面初始化的任务和编号。
+	case err != nil:
+		log.Fatalf("读取任务快照失败：%v", err)
+	default:
+		if snapshot.Runs == nil || snapshot.NextID < 1 {
+			log.Fatal("任务快照缺少 runs 或 next_id")
+		}
+		runs = snapshot.Runs
+		nextID = snapshot.NextID
+		log.Printf("已加载 %d 条任务，下一个任务 ID：%d", len(runs), nextID)
+		changed := false
+		for id, run := range runs {
+			if run.Status != "running" {
+				continue
+			}
+			run.Status = "failed"
+			run.Result = "上次生成因服务重启而中断，请重新提交。"
+			runs[id] = run
+			changed = true
+		}
+
+		if changed {
+			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+				log.Printf("保存中断状态失败: %v", err)
+			}
+		}
+	}
 	var mu sync.Mutex
 	mux := http.NewServeMux()
 
@@ -99,7 +131,7 @@ func main() {
 			return
 		}
 
-		intent ,err:= resolveIntent(input.Topic, classifyWithMoonshot)
+		intent, err := resolveIntent(input.Topic, classifyWithMoonshot)
 		if err != nil {
 			log.Printf("意图识别失败: %v", err)
 			http.Error(w, "意图识别服务暂时不可用", http.StatusBadGateway)
@@ -131,7 +163,7 @@ func main() {
 		mu.Unlock()
 
 		go func(taskID, intent, topic, source string) {
-			var result string
+			var result, outline string
 			status := "completed"
 
 			if intent == "rewrite" {
@@ -145,6 +177,9 @@ func main() {
 				} else {
 					result = rewritten
 				}
+			} else if intent == "create" {
+				outline = fmt.Sprintf("主题：%s\n\n1. 背景和问题\n2. 核心观点和例子\n3. 总结与建议", topic)
+				status = "awaiting_outline_approval"
 			} else {
 				time.Sleep(5 * time.Second)
 				result = "这是模拟稿件：关于 " + topic + " 的一篇文章。"
@@ -154,7 +189,11 @@ func main() {
 			run := runs[taskID]
 			run.Status = status
 			run.Result = result
+			run.Outline = outline
 			runs[taskID] = run
+			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+				log.Printf("保存任务失败: %v", err)
+			}
 			mu.Unlock()
 		}(id, intent, input.Topic, input.Source)
 
@@ -162,6 +201,52 @@ func main() {
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(run)
 		// fmt.Fprintln(w, input.Topic)
+	})
+
+	mux.HandleFunc("POST /api/runs/{id}/approve", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		mu.Lock()
+		run, found := runs[id]
+		if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+			log.Printf("保存任务失败: %v", err)
+		}
+
+		if !found {
+			mu.Unlock()
+			http.Error(w, "找不到任务", http.StatusNotFound)
+			return
+		}
+
+		if run.Status != "awaiting_outline_approval" {
+			mu.Unlock()
+			http.Error(w, "这份提纲当前不能确认", http.StatusConflict)
+			return
+		}
+
+		run.Status = "running"
+		runs[id] = run
+
+		if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+			log.Printf("保存任务失败: %v", err)
+		}
+		mu.Unlock()
+		go func(taskID, approvedOutline string) {
+			time.Sleep(15 * time.Second) // 模拟生成，让你能看到 running
+			result := "这是根据已确认提纲生成的模拟正文：\n\n" + approvedOutline
+
+			mu.Lock()
+			task := runs[taskID]
+			task.Result = result
+			task.Status = "completed"
+			runs[taskID] = task
+			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+				log.Printf("保存任务失败: %v", err)
+			}
+			mu.Unlock()
+		}(id, run.Outline)
+
+		w.WriteHeader(http.StatusAccepted)
+		// 你来写：检查任务、更新状态、启动模拟正文。
 	})
 
 	const addr = "127.0.0.1:8091"
