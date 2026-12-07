@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<style>
+    .comparison {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+        gap: 16px;
+        margin-top: 16px;
+    }
+
+    .comparison section {
+        padding: 16px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+    }
+
+    .comparison p {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+</style>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+</head>
+<body>
+    <textarea id="topic" placeholder="Enter topic here..."></textarea>
+    <textarea id="source" placeholder="需要改写时，把原文粘贴在这里"></textarea>
+    <button id="submit">Submit</button>
+    <p id="run-intent"></p>
+
+    <div class="comparison">
+    <section>
+        <h2>原文</h2>
+        <p id="run-source"></p>
+    </section>
+    <section>
+        <h2>改写结果</h2>
+        <p id="run-status"></p>
+    </section>
+</div>
+   <script type="module">
+    document.getElementById('submit').addEventListener('click', async function () {
+        const topic = document.getElementById('topic').value;
+        const source = document.getElementById('source').value;
+
+        const res = await fetch('/api/runs', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ topic, source })
+        });
+
+        if (!res.ok) {
+            alert(await res.text())
+            // alert('Failed to submit topic');
+            return;
+        }
+
+        const data = await res.json();
+        window.location.assign(`/?run=${encodeURIComponent(data.id)}`);
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    const runId = params.get('run');
+
+    if (runId) {
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+
+        const statusEl = document.getElementById('run-status');
+        const intentEl = document.getElementById('run-intent');
+
+async function pollRun(runId) {
+    try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+        if (!res.ok) {
+            statusEl.textContent = `查询失败（HTTP ${res.status}）`;
+            return;
+        }
+
+        const run = await res.json();
+        document.getElementById('run-source').textContent =run.source ? `原文：${run.source}` : '';
+        if(run.status==='failed'){
+            statusEl.textContent = `生成失败：${run.result}`;
+            return;
+        }
+        if (run.status === 'running') {
+            statusEl.textContent = '生成中…';
+            setTimeout(() => pollRun(runId), 1000);
+        } else if (run.status === 'completed') {
+            statusEl.textContent = run.result;
+            if (run.intent=="synthesize") {
+                intentEl.textContent = `已识别：综合资料`;
+            } 
+            if (run.intent=="rewrite") {
+                intentEl.textContent = `已识别：改写内容`;
+            } 
+            // intentEl.textContent = `已识别：${run.intent}`;
+        } else {
+            statusEl.textContent = `未知状态：${run.status}`;
+
+        }
+
+        // 你来写：如果是 running，显示「生成中…」，并在 1 秒后再查。
+        // 你来写：如果是 completed，显示 run.result。
+        } catch {
+            statusEl.textContent = '请求失败，请刷新重试。';
+        }
+    }
+
+    if (runId) {
+        pollRun(runId);
+    }
+    }
+</script>
+</body>
+</html>
