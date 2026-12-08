@@ -13,19 +13,26 @@ import (
 	// "fallback"
 )
 
+type Material struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
 type Route struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	Result  string `json:"result"`
-	Topic   string `json:"topic"`
-	Intent  string `json:"intent"`
-	Source  string `json:"source,omitempty"`
-	Outline string `json:"outline,omitempty"`
+	ID        string     `json:"id"`
+	Status    string     `json:"status"`
+	Result    string     `json:"result"`
+	Topic     string     `json:"topic"`
+	Intent    string     `json:"intent"`
+	Source    string     `json:"source,omitempty"`
+	Outline   string     `json:"outline,omitempty"`
+	Materials []Material `json:"materials,omitempty"`
 }
 
 type CreateRunInput struct {
-	Topic  string `json:"topic"`
-	Source string `json:"source"`
+	Topic     string     `json:"topic"`
+	Source    string     `json:"source"`
+	Materials []Material `json:"materials,omitempty"`
 }
 
 func detectIntent(input string) string {
@@ -119,7 +126,6 @@ func main() {
 			http.Error(w, "Run not found", http.StatusNotFound)
 			return
 		}
-
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(run)
 	})
@@ -151,12 +157,13 @@ func main() {
 		id := strconv.Itoa(nextID)
 		nextID++
 		run := Route{
-			ID:     id,
-			Status: "running",
-			Result: "",
-			Topic:  input.Topic,
-			Intent: intent,
-			Source: input.Source,
+			ID:        id,
+			Status:    "running",
+			Result:    "",
+			Topic:     input.Topic,
+			Intent:    intent,
+			Source:    input.Source,
+			Materials: input.Materials,
 		}
 
 		runs[id] = run
@@ -180,6 +187,21 @@ func main() {
 			} else if intent == "create" {
 				outline = fmt.Sprintf("主题：%s\n\n1. 背景和问题\n2. 核心观点和例子\n3. 总结与建议", topic)
 				status = "awaiting_outline_approval"
+			} else if intent == "synthesize" {
+				var numberedMaterials string
+				for i, material := range input.Materials {
+					numberedMaterials += fmt.Sprintf("[%d] %s\n%s\n\n", i+1, material.Name, material.Text)
+				}
+				started := time.Now()
+				synthesized, err := synthesizeWithMoonshot(topic, numberedMaterials)
+				log.Printf("任务 %s：Moonshot 调用耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
+				if err != nil {
+					log.Printf("任务 %s 综合失败: %v", taskID, err)
+					status = "failed"
+					result = "综合失败，请稍后重试。"
+				} else {
+					result = synthesized
+				}
 			} else {
 				time.Sleep(5 * time.Second)
 				result = "这是模拟稿件：关于 " + topic + " 的一篇文章。"

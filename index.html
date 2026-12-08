@@ -27,31 +27,40 @@
 <body>
     <textarea id="topic" placeholder="Enter topic here..."></textarea>
     <textarea id="source" placeholder="需要改写时，把原文粘贴在这里"></textarea>
+    <label for="materials">参考资料（可选择多个 .txt 文件）</label>
+    <input id="materials" type="file" accept=".txt,text/plain" multiple>
     <button id="submit">Submit</button>
     <p id="run-intent"></p>
     <button id="approve-outline" type="button" hidden>确认提纲，开始写正文</button>
 
     <div class="comparison">
-    <section>
+    <section id="run-source-panel">
         <h2>原文</h2>
         <p id="run-source"></p>
     </section>
+    
     <section>
-        <h2>改写结果</h2>
+        <h2 id="run-result-title">改写结果</h2>
         <p id="run-status"></p>
     </section>
+    <section id="run-materials" hidden></section>
 </div>
    <script type="module">
     document.getElementById('submit').addEventListener('click', async function () {
         const topic = document.getElementById('topic').value;
         const source = document.getElementById('source').value;
+        const files = Array.from(document.getElementById('materials').files);
+        const materials = await Promise.all(files.map(async file => ({
+            name: file.name,
+            text: await file.text()
+        })));
 
         const res = await fetch('/api/runs', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ topic, source })
+            body: JSON.stringify({ topic, source, materials })
         });
 
         if (!res.ok) {
@@ -83,6 +92,15 @@ async function pollRun(runId) {
         }
 
         const run = await res.json();
+        const isSynthesis = run.intent === 'synthesize';
+        document.getElementById('run-materials').hidden =
+            !(isSynthesis && (run.materials?.length ?? 0) > 0);
+
+        const showOriginal = run.intent === 'rewrite' && Boolean(run.source);
+        document.getElementById('run-source-panel').hidden = !showOriginal;
+
+        document.getElementById('run-result-title').textContent =
+            isSynthesis ? '综合结果' : '改写结果';
         approveBtn.hidden = run.status !== 'awaiting_outline_approval';
         document.getElementById('run-source').textContent =run.source ? `原文：${run.source}` : '';
         if(run.status==='failed'){
@@ -96,7 +114,35 @@ async function pollRun(runId) {
             intentEl.textContent = '等待确认提纲';
             statusEl.textContent = run.outline;
         } else if (run.status === 'completed') {
+            const materials = run.materials ?? [];
+            const materialsEl = document.getElementById('run-materials');
+            materialsEl.replaceChildren();
             statusEl.textContent = run.result;
+
+            if (run.intent === 'synthesize' && materials.length > 0) {
+                materials.forEach((material, index) => {
+                    const number = index + 1;
+                    const materialEl = document.createElement('p');
+                    materialEl.id = `material-${number}`;
+                    materialEl.textContent = `[${number}] ${material.name}：\n${material.text}`;
+                    materialsEl.append(materialEl);
+                });
+
+                statusEl.replaceChildren();
+                for (const part of run.result.split(/(\[\d+\])/)) {
+                    const match = part.match(/^\[(\d+)\]$/);
+                    const number = match ? Number(match[1]) : 0;
+
+                    if (number >= 1 && number <= materials.length) {
+                        const link = document.createElement('a');
+                        link.href = `#material-${number}`;
+                        link.textContent = part;
+                        statusEl.append(link);
+                    } else {
+                        statusEl.append(part);
+                    }
+                }
+            }
             if (run.intent=="synthesize") {
                 intentEl.textContent = `已识别：综合资料`;
             } 

@@ -115,3 +115,10 @@ func classifyWithMoonshot(input string) (string, error) {
 		return "", fmt.Errorf("Moonshot 返回了无效的意图标签")
 	}
 }
+func synthesizeWithMoonshot(topic, numberedMaterials string) (string, error) {
+    prompt := "只依据提供的材料写综合稿。" +
+        "材料结论有分歧时，分别报告，不擅自合并成一个数字。" +
+        "每个来自材料的数字后都加上来源编号，例如 [1] 或 [2]。"
+    message := fmt.Sprintf("写作要求：%s\n\n参考材料：\n%s", topic, numberedMaterials)
+    return callMoonshot(prompt, message)
+}

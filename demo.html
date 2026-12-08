@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>QuillWrite · 资料综合示例</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f7f6f2; color: #202b28; font: 16px/1.7 system-ui, sans-serif; }
+        main { max-width: 960px; margin: auto; padding: 48px 20px; }
+        h1, h2, h3 { line-height: 1.35; }
+        .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+        .panel { background: #fff; border: 1px solid #d9ded9; border-radius: 12px; padding: 24px; }
+        .panel > h2 { margin-top: 0; }
+        .source { padding: 12px; border-radius: 6px; scroll-margin-block: 20px; }
+        .source h3, .source p { margin: 0; }
+        .source:target { background: #e4f3ea; outline: 2px solid #24704e; }
+        a { color: #176345; text-underline-offset: 3px; }
+        @media (max-width: 640px) { .comparison { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>QuillWrite · 资料综合示例</h1>
+        <p>点击稿件中的引用编号，核对两份报告的原文。</p>
+        <div class="comparison">
+            <section class="panel" aria-labelledby="result-title">
+                <h2 id="result-title">综合稿</h2>
+                <p>报告 A 预计增长 10% <a href="#material-1" aria-label="引用 1，报告 A">[1]</a>，报告 B 预计增长 4% <a href="#material-2" aria-label="引用 2，报告 B">[2]</a>。两份材料的预测不同，暂不合并成一个数字。</p>
+            </section>
+            <section class="panel" aria-labelledby="materials-title">
+                <h2 id="materials-title">参考资料</h2>
+                <article class="source" id="material-1">
+                    <h3>[1] 报告 A</h3>
+                    <p>预计增长 10%</p>
+                </article>
+                <article class="source" id="material-2">
+                    <h3>[2] 报告 B</h3>
+                    <p>预计增长 4%</p>
+                </article>
+            </section>
+        </div>
+    </main>
+</body>
+</html>
