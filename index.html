@@ -31,7 +31,17 @@
     <input id="materials" type="file" accept=".txt,text/plain" multiple>
     <button id="submit">Submit</button>
     <p id="run-intent"></p>
-    <button id="approve-outline" type="button" hidden>确认提纲，开始写正文</button>
+    <section id="outline-controls" hidden>
+        <label for="outline-feedback">提纲修改意见</label>
+        <textarea id="outline-feedback" placeholder="例如：删掉背景历史，加入 context 取消任务的例子"></textarea>
+        <button id="revise-outline" type="button">按意见修改</button>
+        <button id="approve-outline" type="button">确认这版，生成正文</button>
+        <p id="outline-message" role="status"></p>
+        <details id="outline-history" hidden>
+            <summary>查看上一版提纲</summary>
+            <pre id="previous-outline" style="white-space: pre-wrap"></pre>
+        </details>
+    </section>
 
     <div class="comparison">
     <section id="run-source-panel">
@@ -46,7 +56,14 @@
     <section id="run-materials" hidden></section>
 </div>
    <script type="module">
-    document.getElementById('submit').addEventListener('click', async function () {
+    const submitBtn = document.getElementById('submit');
+    submitBtn.addEventListener('click', async function () {
+        if (submitBtn.disabled) return;
+        const originalLabel = submitBtn.textContent;
+        submitBtn.disabled = true;
+        submitBtn.textContent = '提交中…';
+        let navigating = false;
+        try {
         const topic = document.getElementById('topic').value;
         const source = document.getElementById('source').value;
         const files = Array.from(document.getElementById('materials').files);
@@ -64,24 +81,35 @@
         });
 
         if (!res.ok) {
-            alert(await res.text())
-            // alert('Failed to submit topic');
+            alert(await res.text());
             return;
         }
 
         const data = await res.json();
         window.location.assign(`/?run=${encodeURIComponent(data.id)}`);
+        navigating = true;
+        } catch {
+            alert('提交失败，请重试。');
+        } finally {
+            if (!navigating) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = originalLabel;
+            }
+        }
     });
 
     const params = new URLSearchParams(window.location.search);
     const runId = params.get('run');
 
     if (runId) {
-        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
-
         const statusEl = document.getElementById('run-status');
         const intentEl = document.getElementById('run-intent');
         const approveBtn = document.getElementById('approve-outline');
+        const reviseBtn = document.getElementById('revise-outline');
+        const outlineControls = document.getElementById('outline-controls');
+        const feedbackEl = document.getElementById('outline-feedback');
+        const outlineMessage = document.getElementById('outline-message');
+        let outlineVersion = 0;
 
 async function pollRun(runId) {
     try {
@@ -99,20 +127,31 @@ async function pollRun(runId) {
         const showOriginal = run.intent === 'rewrite' && Boolean(run.source);
         document.getElementById('run-source-panel').hidden = !showOriginal;
 
-        document.getElementById('run-result-title').textContent =
-            isSynthesis ? '综合结果' : '改写结果';
-        approveBtn.hidden = run.status !== 'awaiting_outline_approval';
+        const isOutlineStage = run.intent === 'create' && (
+            run.status === 'awaiting_outline_approval' ||
+            (run.status === 'running' && !run.outline)
+        );
+        document.getElementById('run-result-title').textContent = isOutlineStage
+            ? '文章提纲'
+            : isSynthesis ? '综合结果' : run.intent === 'create' ? '文章正文' : '改写结果';
+        outlineControls.hidden = run.status !== 'awaiting_outline_approval';
         document.getElementById('run-source').textContent =run.source ? `原文：${run.source}` : '';
         if(run.status==='failed'){
             statusEl.textContent = `生成失败：${run.result}`;
             return;
         }
         if (run.status === 'running') {
-            statusEl.textContent = '生成中…';
+            statusEl.textContent = run.intent === 'create'
+                ? (isOutlineStage ? '正在生成提纲…' : '正在按已确认的提纲写正文…')
+                : '生成中…';
             setTimeout(() => pollRun(runId), 1000);
         } else if (run.status === 'awaiting_outline_approval') {
-            intentEl.textContent = '等待确认提纲';
+            outlineVersion = run.outline_version ?? 0;
+            intentEl.textContent = `等待确认提纲 v${outlineVersion}`;
             statusEl.textContent = run.outline;
+            outlineMessage.textContent = run.outline_changes ? `本轮改动：${run.outline_changes}` : '';
+            document.getElementById('outline-history').hidden = !run.previous_outline;
+            document.getElementById('previous-outline').textContent = run.previous_outline ?? '';
         } else if (run.status === 'completed') {
             const materials = run.materials ?? [];
             const materialsEl = document.getElementById('run-materials');
@@ -159,27 +198,42 @@ async function pollRun(runId) {
             statusEl.textContent = '请求失败，请刷新重试。';
         }
     }
-        approveBtn.addEventListener('click', async () => {
-        approveBtn.disabled = true;
+        async function submitOutlineAction(action, feedback) {
+            if (approveBtn.disabled || reviseBtn.disabled) return;
+            approveBtn.disabled = true;
+            reviseBtn.disabled = true;
+            outlineMessage.textContent = feedback ? '正在修改提纲…' : '正在确认…';
 
-        try {
-            const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/approve`, {
-                method: 'POST'
-            });
+            try {
+                const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/${action}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ outline_version: outlineVersion, feedback })
+                });
+                if (!res.ok) {
+                    outlineMessage.textContent = await res.text();
+                    return;
+                }
+                if (feedback) feedbackEl.value = '';
+                await pollRun(runId);
+            } catch {
+                outlineMessage.textContent = '请求失败，请重试。';
+            } finally {
+                approveBtn.disabled = false;
+                reviseBtn.disabled = false;
+            }
+        }
 
-            if (!res.ok) {
-                alert(await res.text());
+        approveBtn.addEventListener('click', () => submitOutlineAction('approve'));
+        reviseBtn.addEventListener('click', () => {
+            const feedback = feedbackEl.value.trim();
+            if (!feedback) {
+                outlineMessage.textContent = '请填写你想修改的地方。';
+                feedbackEl.focus();
                 return;
             }
-
-            approveBtn.hidden = true;
-            await pollRun(runId);
-        } catch {
-            alert('确认请求失败，请重试。');
-        } finally {
-            approveBtn.disabled = false;
-        }
-    });
+            submitOutlineAction('outline-revisions', feedback);
+        });
 
     if (runId) {
         pollRun(runId);

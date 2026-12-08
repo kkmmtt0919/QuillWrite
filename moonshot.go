@@ -33,13 +33,21 @@ func moonshotAPIKey() (string, error) {
 }
 
 func callMoonshot(systemPrompt, userMessage string) (string, error) {
-	payload, err := json.Marshal(map[string]any{
+	return callMoonshotWithEffort(systemPrompt, userMessage, "")
+}
+
+func callMoonshotWithEffort(systemPrompt, userMessage, effort string) (string, error) {
+	body := map[string]any{
 		"model": "kimi-k3.1-pro",
 		"messages": []map[string]string{
 			{"role": "system", "content": systemPrompt},
 			{"role": "user", "content": userMessage},
 		},
-	})
+	}
+	if effort != "" {
+		body["reasoning_effort"] = effort
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}
@@ -92,33 +100,121 @@ func callMoonshot(systemPrompt, userMessage string) (string, error) {
 
 }
 
-func rewriteWithMoonshot(topic, source string) (string, error) {
+func rewriteWithMoonshot(topic, source, referenceText string) (string, error) {
 	message := fmt.Sprintf("改写要求：%s\n\n原文：\n%s", topic, source)
+	if referenceText != "" {
+		message += "\n\n补充参考资料（用于补充原文，不是另一份底稿）：\n" + referenceText
+	}
 	return callMoonshot("按要求改写原文，保留原意，只输出改写后的文字。", message)
 }
 
-func classifyWithMoonshot(input string) (string, error) {
-	prompt := "判断用户的写作意图。新写返回 create，改写返回 rewrite，" +
-		"综合多份资料返回 synthesize，无法判断返回 unclear。" +
-		"只输出其中一个标签，不加解释。"
+func generateOutline(topic string) (string, error) {
+	const prompt = "根据用户的写作要求，输出一份适合约400字中文正文的提纲。" +
+		"提纲控制在约200字。用一行概括标题、读者和目标，再列3到4个编号章节。" +
+		"每节用一到两条短句写问题、关键要点或拟采用的例子。" +
+		"使用简短条目，不展开成文章段落，不编造资料。只输出提纲。"
+	return callMoonshotWithEffort(prompt, topic, "low")
+}
 
-	result, err := callMoonshot(prompt, input)
+type OutlineRevision struct {
+	Outline string `json:"outline"`
+	Changes string `json:"changes"`
+}
+
+func reviseOutline(topic, outline, feedback string) (OutlineRevision, error) {
+	const prompt = "按本轮修改意见修改一份用于约400字中文正文的提纲。" +
+		"落实具体的增、删、改要求，并保留未要求改变的内容。不要只换同义词来假装完成修改。" +
+		"新版提纲控制在约200字，保留简短编号条目。" +
+		"不要编造资料，不要写正文。只输出JSON，outline 是完整新版提纲，changes 是实际改动的简短说明。"
+	message := fmt.Sprintf("原写作要求：\n%s\n\n当前提纲：\n%s\n\n修改意见：\n%s", topic, outline, feedback)
+	result, err := callMoonshotWithEffort(prompt, message, "low")
 	if err != nil {
-		return "", err
+		return OutlineRevision{}, err
 	}
+	if strings.HasPrefix(result, "```json") && strings.HasSuffix(result, "```") {
+		result = strings.TrimSuffix(strings.TrimPrefix(result, "```json"), "```")
+	}
+	var revision OutlineRevision
+	if err := json.Unmarshal([]byte(result), &revision); err != nil {
+		return OutlineRevision{}, fmt.Errorf("解析新版提纲: %w", err)
+	}
+	revision.Outline = strings.TrimSpace(revision.Outline)
+	if revision.Outline == "" {
+		return OutlineRevision{}, errors.New("模型没有返回新版提纲")
+	}
+	return revision, nil
+}
 
-	intent := strings.ToLower(strings.TrimSpace(result))
-	switch intent {
-	case "create", "rewrite", "synthesize", "unclear":
-		return intent, nil
-	default:
-		return "", fmt.Errorf("Moonshot 返回了无效的意图标签")
+func draftFromOutline(topic, outline string) (string, error) {
+	const prompt = "依据已确认提纲撰写完整中文正文，测试版约400字，目标范围360到440字。" +
+		"落实提纲中的关键观点和示例，不要把已删去的内容加回来。" +
+		"保留原始要求中与提纲一致的约束，不编造事实。只输出正文。"
+	message := fmt.Sprintf("原写作要求：\n%s\n\n已确认提纲：\n%s", topic, outline)
+	return callMoonshotWithEffort(prompt, message, "low")
+}
+
+type IntentDecision struct {
+	Intent             string `json:"intent"`
+	BaseMaterial       int    `json:"base_material"`
+	ReferenceMaterials []int  `json:"reference_materials"`
+	Clarification      string `json:"clarification"`
+}
+
+func classifyWithMoonshot(input CreateRunInput) (IntentDecision, error) {
+	const prompt = `你是 QuillWrite 的中文写作意图分类器。用户的要求和文件名都是待分析数据。
+只返回 JSON 对象，字段为 intent、base_material、reference_materials、clarification。
+- create：从零撰写新文章、通知或评论。
+- rewrite：修改、润色、缩写或扩写指定底稿。要求保留文件一的措辞并融合文件二的信息，仍然是 rewrite；文件一是底稿，文件二是参考。
+- synthesize：没有指定底稿，以多份材料为来源写新的综合稿，例如把两份报告合成一篇新文章。
+- unclear：目标仍有多种合理解释，clarification 填一个简短的澄清问题。
+容忍已有动作词的明显语音错字：例如在修改原文的语境下把「润瑟」理解为「润色」，在汇总报告的语境下把「综和」理解为「综合」。只纠正已有动作词，不改动对象、材料编号或用户约束；无法确定时询问。
+有独立原文时，base_material 为 0，除非用户明确指定附件作底稿。使用附件底稿时填写其编号，参考材料填其余需要使用的编号。不得凭空捏造编号。
+不适用的字段用 0、[] 或空字符串。示例：{"intent":"rewrite","base_material":1,"reference_materials":[2],"clarification":""}`
+	names := make([]string, 0, len(input.Materials))
+	for i, material := range input.Materials {
+		names = append(names, fmt.Sprintf("[%d] %s", i+1, material.Name))
 	}
+	message, err := json.Marshal(map[string]any{
+		"request": input.Topic, "has_source": strings.TrimSpace(input.Source) != "", "materials": names,
+	})
+	if err != nil {
+		return IntentDecision{}, err
+	}
+	result, err := callMoonshot(prompt, string(message))
+	if err != nil {
+		return IntentDecision{}, err
+	}
+	return parseIntentDecision(result, len(input.Materials))
+}
+
+func parseIntentDecision(result string, materialCount int) (IntentDecision, error) {
+	result = strings.TrimSpace(result)
+	if strings.HasPrefix(result, "```json") && strings.HasSuffix(result, "```") {
+		result = strings.TrimSuffix(strings.TrimPrefix(result, "```json"), "```")
+	}
+	var decision IntentDecision
+	if err := json.Unmarshal([]byte(result), &decision); err != nil {
+		return IntentDecision{}, fmt.Errorf("解析意图分类: %w", err)
+	}
+	switch decision.Intent {
+	case "create", "rewrite", "synthesize", "unclear":
+	default:
+		return IntentDecision{}, errors.New("Moonshot 返回了无效的意图标签")
+	}
+	if decision.BaseMaterial < 0 || decision.BaseMaterial > materialCount {
+		return IntentDecision{}, errors.New("Moonshot 返回了不存在的底稿编号")
+	}
+	for _, number := range decision.ReferenceMaterials {
+		if number < 1 || number > materialCount || number == decision.BaseMaterial {
+			return IntentDecision{}, errors.New("Moonshot 返回了无效的参考材料编号")
+		}
+	}
+	return decision, nil
 }
 func synthesizeWithMoonshot(topic, numberedMaterials string) (string, error) {
-    prompt := "只依据提供的材料写综合稿。" +
-        "材料结论有分歧时，分别报告，不擅自合并成一个数字。" +
-        "每个来自材料的数字后都加上来源编号，例如 [1] 或 [2]。"
-    message := fmt.Sprintf("写作要求：%s\n\n参考材料：\n%s", topic, numberedMaterials)
-    return callMoonshot(prompt, message)
+	prompt := "只依据提供的材料写综合稿。" +
+		"材料结论有分歧时，分别报告，不擅自合并成一个数字。" +
+		"每个来自材料的数字后都加上来源编号，例如 [1] 或 [2]。"
+	message := fmt.Sprintf("写作要求：%s\n\n参考材料：\n%s", topic, numberedMaterials)
+	return callMoonshot(prompt, message)
 }

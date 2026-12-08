@@ -19,14 +19,17 @@ type Material struct {
 }
 
 type Route struct {
-	ID        string     `json:"id"`
-	Status    string     `json:"status"`
-	Result    string     `json:"result"`
-	Topic     string     `json:"topic"`
-	Intent    string     `json:"intent"`
-	Source    string     `json:"source,omitempty"`
-	Outline   string     `json:"outline,omitempty"`
-	Materials []Material `json:"materials,omitempty"`
+	ID              string     `json:"id"`
+	Status          string     `json:"status"`
+	Result          string     `json:"result"`
+	Topic           string     `json:"topic"`
+	Intent          string     `json:"intent"`
+	Source          string     `json:"source,omitempty"`
+	Outline         string     `json:"outline,omitempty"`
+	OutlineVersion  int        `json:"outline_version"`
+	PreviousOutline string     `json:"previous_outline,omitempty"`
+	OutlineChanges  string     `json:"outline_changes,omitempty"`
+	Materials       []Material `json:"materials,omitempty"`
 }
 
 type CreateRunInput struct {
@@ -35,20 +38,36 @@ type CreateRunInput struct {
 	Materials []Material `json:"materials,omitempty"`
 }
 
+func matchesAny(input string, phrases ...string) bool {
+	for _, phrase := range phrases {
+		if strings.Contains(input, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 func detectIntent(input string) string {
-	if strings.Contains(input, "整理") && strings.Contains(input, "措辞") {
-		return "rewrite"
-	}
-	if strings.Contains(input, "整理") || strings.Contains(input, "综合") {
+	hasEditTarget := matchesAny(input, "这段", "这篇", "原文", "这句", "稿子", "措辞", "段落", "标题", "文案")
+	rewrite := matchesAny(input, "润色", "改写", "重写", "缩写", "扩写", "改得更") ||
+		(hasEditTarget && matchesAny(input, "修改", "换成", "调整", "替换", "删去", "去掉", "加入", "缩短", "精简", "展开", "扩充", "补充")) ||
+		(matchesAny(input, "整理") && matchesAny(input, "措辞"))
+	synthesize := matchesAny(input, "综合", "整理", "总结", "融合", "汇总", "整合", "归纳") &&
+		matchesAny(input, "两份", "三份", "多份", "几份", "这两篇", "这几篇", "多篇", "多篇报告", "参考资料", "上传的材料", "提供的材料", "两篇", "两组", "两个材料", "两个文件", "文件二")
+	create := matchesAny(input, "写一篇", "写一份", "写稿", "撰写", "写评论", "基于热搜写", "根据热搜写")
+
+	switch {
+	case rewrite && (synthesize || create):
+		return "unclear"
+	case synthesize:
 		return "synthesize"
-	}
-	if strings.Contains(input, "润色") || strings.Contains(input, "改写") || strings.Contains(input, "改得更") {
+	case rewrite:
 		return "rewrite"
-	}
-	if strings.Contains(input, "写") {
+	case create:
 		return "create"
+	default:
+		return "unclear"
 	}
-	return "unclear"
 }
 
 func resolveIntent(input string, fallback func(string) (string, error)) (string, error) {
@@ -137,18 +156,48 @@ func main() {
 			return
 		}
 
-		intent, err := resolveIntent(input.Topic, classifyWithMoonshot)
+		if strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
+			switch strings.Trim(input.Topic, " \t\r\n。！？!?，,。") {
+			case "整理一下", "帮我整理一下", "整理", "帮我整理":
+				http.Error(w, "请贴上要润色的原文，或上传要综合的材料。", http.StatusUnprocessableEntity)
+				return
+			}
+		}
+		var decision IntentDecision
+		intent, err := resolveIntent(input.Topic, func(string) (string, error) {
+			var classifyErr error
+			decision, classifyErr = classifyWithMoonshot(input)
+			return decision.Intent, classifyErr
+		})
 		if err != nil {
 			log.Printf("意图识别失败: %v", err)
 			http.Error(w, "意图识别服务暂时不可用", http.StatusBadGateway)
 			return
 		}
 		if intent == "unclear" {
-			http.Error(w, "你想写一篇新文章、润色原文，还是综合几份资料？", http.StatusUnprocessableEntity)
+			question := strings.TrimSpace(decision.Clarification)
+			if question == "" {
+				question = "你想写一篇新文章、润色原文，还是综合几份资料？"
+			}
+			http.Error(w, question, http.StatusUnprocessableEntity)
 			return
 		}
+		var references strings.Builder
+		if intent == "rewrite" {
+			if decision.BaseMaterial > 0 {
+				input.Source = input.Materials[decision.BaseMaterial-1].Text
+			}
+			for _, number := range decision.ReferenceMaterials {
+				material := input.Materials[number-1]
+				fmt.Fprintf(&references, "[%d] %s\n%s\n\n", number, material.Name, material.Text)
+			}
+		}
 		if intent == "rewrite" && strings.TrimSpace(input.Source) == "" {
-			http.Error(w, "请提供原文内容", http.StatusUnprocessableEntity)
+			http.Error(w, "请提供原文内容，或明确指定哪份附件作为底稿。", http.StatusUnprocessableEntity)
+			return
+		}
+		if intent == "synthesize" && len(input.Materials) == 0 {
+			http.Error(w, "请上传要综合的材料。", http.StatusUnprocessableEntity)
 			return
 		}
 
@@ -169,13 +218,13 @@ func main() {
 		runs[id] = run
 		mu.Unlock()
 
-		go func(taskID, intent, topic, source string) {
+		go func(taskID, intent, topic, source, referenceText string) {
 			var result, outline string
 			status := "completed"
 
 			if intent == "rewrite" {
 				started := time.Now()
-				rewritten, err := rewriteWithMoonshot(topic, source)
+				rewritten, err := rewriteWithMoonshot(topic, source, referenceText)
 				log.Printf("任务 %s：Moonshot 调用耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
 				if err != nil {
 					log.Printf("任务 %s 改写失败: %v", taskID, err)
@@ -185,8 +234,17 @@ func main() {
 					result = rewritten
 				}
 			} else if intent == "create" {
-				outline = fmt.Sprintf("主题：%s\n\n1. 背景和问题\n2. 核心观点和例子\n3. 总结与建议", topic)
-				status = "awaiting_outline_approval"
+				started := time.Now()
+				var err error
+				outline, err = generateOutline(topic)
+				log.Printf("任务 %s：提纲生成耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
+				if err != nil {
+					log.Printf("任务 %s 提纲生成失败: %v", taskID, err)
+					status = "failed"
+					result = "提纲生成失败，请重新提交。"
+				} else {
+					status = "awaiting_outline_approval"
+				}
 			} else if intent == "synthesize" {
 				var numberedMaterials string
 				for i, material := range input.Materials {
@@ -212,12 +270,15 @@ func main() {
 			run.Status = status
 			run.Result = result
 			run.Outline = outline
+			if outline != "" {
+				run.OutlineVersion = 1
+			}
 			runs[taskID] = run
 			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
 				log.Printf("保存任务失败: %v", err)
 			}
 			mu.Unlock()
-		}(id, intent, input.Topic, input.Source)
+		}(id, intent, input.Topic, input.Source, references.String())
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -225,13 +286,70 @@ func main() {
 		// fmt.Fprintln(w, input.Topic)
 	})
 
-	mux.HandleFunc("POST /api/runs/{id}/approve", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/runs/{id}/outline-revisions", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
+		var input struct {
+			Version  *int   `json:"outline_version"`
+			Feedback string `json:"feedback"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Version == nil || strings.TrimSpace(input.Feedback) == "" {
+			http.Error(w, "请填写提纲修改意见。", http.StatusBadRequest)
+			return
+		}
 		mu.Lock()
 		run, found := runs[id]
-		if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
-			log.Printf("保存任务失败: %v", err)
+		mu.Unlock()
+		if !found {
+			http.Error(w, "找不到任务", http.StatusNotFound)
+			return
 		}
+		if run.Status != "awaiting_outline_approval" || run.OutlineVersion != *input.Version {
+			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
+			return
+		}
+		revision, err := reviseOutline(run.Topic, run.Outline, input.Feedback)
+		if err != nil {
+			log.Printf("任务 %s 提纲修订失败: %v", id, err)
+			http.Error(w, "提纲修订失败，当前版本仍可使用。", http.StatusBadGateway)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		current := runs[id]
+		if current.Status != "awaiting_outline_approval" || current.OutlineVersion != *input.Version {
+			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
+			return
+		}
+		if strings.Join(strings.Fields(revision.Outline), " ") == strings.Join(strings.Fields(current.Outline), " ") {
+			http.Error(w, "提纲没有实质改动，请补充具体修改意见。", http.StatusUnprocessableEntity)
+			return
+		}
+		updated := current
+		updated.PreviousOutline = current.Outline
+		updated.Outline = revision.Outline
+		updated.OutlineChanges = revision.Changes
+		updated.OutlineVersion++
+		runs[id] = updated
+		if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+			runs[id] = current
+			log.Printf("保存提纲修订失败: %v", err)
+			http.Error(w, "保存修订失败，请重试。", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	})
+
+	mux.HandleFunc("POST /api/runs/{id}/approve", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var input struct {
+			Version *int `json:"outline_version"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Version == nil {
+			http.Error(w, "请提供要确认的提纲版本。", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		run, found := runs[id]
 
 		if !found {
 			mu.Unlock()
@@ -239,36 +357,47 @@ func main() {
 			return
 		}
 
-		if run.Status != "awaiting_outline_approval" {
+		if run.Status != "awaiting_outline_approval" || run.OutlineVersion != *input.Version || strings.TrimSpace(run.Outline) == "" {
 			mu.Unlock()
-			http.Error(w, "这份提纲当前不能确认", http.StatusConflict)
+			http.Error(w, "这份提纲当前不能确认，请刷新页面。", http.StatusConflict)
 			return
 		}
 
-		run.Status = "running"
-		runs[id] = run
+		approved := run
+		approved.Status = "running"
+		runs[id] = approved
 
 		if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
-			log.Printf("保存任务失败: %v", err)
+			runs[id] = run
+			mu.Unlock()
+			log.Printf("保存提纲确认失败: %v", err)
+			http.Error(w, "保存确认失败，请重试。", http.StatusInternalServerError)
+			return
 		}
 		mu.Unlock()
-		go func(taskID, approvedOutline string) {
-			time.Sleep(15 * time.Second) // 模拟生成，让你能看到 running
-			result := "这是根据已确认提纲生成的模拟正文：\n\n" + approvedOutline
+		go func(taskID, topic, approvedOutline string) {
+			started := time.Now()
+			result, err := draftFromOutline(topic, approvedOutline)
+			log.Printf("任务 %s：正文生成耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
+			status := "completed"
+			if err != nil {
+				log.Printf("任务 %s 正文生成失败: %v", taskID, err)
+				result = "正文生成失败，请重新提交。"
+				status = "failed"
+			}
 
 			mu.Lock()
 			task := runs[taskID]
 			task.Result = result
-			task.Status = "completed"
+			task.Status = status
 			runs[taskID] = task
 			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
 				log.Printf("保存任务失败: %v", err)
 			}
 			mu.Unlock()
-		}(id, run.Outline)
+		}(id, run.Topic, run.Outline)
 
 		w.WriteHeader(http.StatusAccepted)
-		// 你来写：检查任务、更新状态、启动模拟正文。
 	})
 
 	const addr = "127.0.0.1:8091"
