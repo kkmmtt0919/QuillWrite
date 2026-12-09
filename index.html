@@ -120,10 +120,36 @@
         const historyVersions = document.getElementById('outline-history-versions');
         let outlineVersion = 0;
         let renderedOutlineVersion = null;
+        let queryFailures = 0;
+
+function retryRunQuery(runId) {
+    const delays = [1000, 2000, 4000];
+    const delay = delays[queryFailures++];
+    if (delay === undefined) {
+        statusEl.textContent = '暂时无法查询任务。网络恢复后请刷新此页。';
+        return;
+    }
+    statusEl.textContent = `连接暂时中断，${delay / 1000} 秒后重新查询…`;
+    setTimeout(() => pollRun(runId), delay);
+}
 
 async function pollRun(runId) {
+    let res;
     try {
-        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+        res = await fetch(`/api/runs/${encodeURIComponent(runId)}`, {
+            signal: AbortSignal.timeout(8000)
+        });
+    } catch {
+        retryRunQuery(runId);
+        return;
+    }
+    if ([502, 503, 504].includes(res.status)) {
+        retryRunQuery(runId);
+        return;
+    }
+    queryFailures = 0;
+
+    try {
         if (!res.ok) {
             statusEl.textContent = `查询失败（HTTP ${res.status}）`;
             return;
@@ -236,7 +262,7 @@ async function pollRun(runId) {
         }
 
         } catch {
-            statusEl.textContent = '请求失败，请刷新重试。';
+            statusEl.textContent = '任务数据读取或显示失败，请刷新重试。';
         }
     }
         async function submitOutlineAction(action, feedback) {
