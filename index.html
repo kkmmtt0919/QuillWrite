@@ -43,11 +43,11 @@
         <button id="revise-outline" type="button">按意见修改</button>
         <button id="approve-outline" type="button">确认这版，生成正文</button>
         <p id="outline-message" role="status"></p>
-        <details id="outline-history" hidden>
-            <summary>查看上一版提纲</summary>
-            <pre id="previous-outline" style="white-space: pre-wrap"></pre>
-        </details>
     </section>
+    <details id="outline-history" hidden>
+        <summary id="outline-history-title">查看历史版本提纲</summary>
+        <div id="outline-history-versions"></div>
+    </details>
 
     <div class="comparison">
     <section id="run-source-panel">
@@ -115,7 +115,11 @@
         const outlineControls = document.getElementById('outline-controls');
         const feedbackEl = document.getElementById('outline-feedback');
         const outlineMessage = document.getElementById('outline-message');
+        const outlineHistory = document.getElementById('outline-history');
+        const historyTitle = document.getElementById('outline-history-title');
+        const historyVersions = document.getElementById('outline-history-versions');
         let outlineVersion = 0;
+        let renderedOutlineVersion = null;
 
 async function pollRun(runId) {
     try {
@@ -141,6 +145,37 @@ async function pollRun(runId) {
             ? '文章提纲'
             : isSynthesis ? '综合结果' : run.intent === 'create' ? '文章正文' : '改写结果';
         outlineControls.hidden = run.status !== 'awaiting_outline_approval';
+        outlineHistory.hidden = run.intent !== 'create' || !run.outline;
+        if (run.intent === 'create') {
+            outlineVersion = run.outline_version ?? 0;
+            if (run.status === 'awaiting_outline_approval') {
+                intentEl.textContent = `等待确认提纲 v${outlineVersion}`;
+            } else if (run.outline) {
+                intentEl.textContent = `提纲 v${outlineVersion} 已确认`;
+            } else {
+                intentEl.textContent = '';
+            }
+            if (run.outline) {
+                historyTitle.textContent = `提纲 v${outlineVersion} · 查看版本`;
+                if (renderedOutlineVersion !== outlineVersion) {
+                    const previous = run.outline_history?.length ? run.outline_history :
+                        (run.previous_outline ? [{ version: outlineVersion - 1, text: run.previous_outline }] : []);
+                    const versions = [{ version: outlineVersion, text: run.outline }, ...previous.slice().reverse()];
+                    historyVersions.replaceChildren();
+                    for (const version of versions) {
+                        const entry = document.createElement('details');
+                        const title = document.createElement('summary');
+                        title.textContent = `提纲 v${version.version}`;
+                        const content = document.createElement('pre');
+                        content.style.whiteSpace = 'pre-wrap';
+                        content.textContent = version.text;
+                        entry.append(title, content);
+                        historyVersions.append(entry);
+                    }
+                    renderedOutlineVersion = outlineVersion;
+                }
+            }
+        }
         document.getElementById('run-source').textContent =run.source ? `原文：${run.source}` : '';
         if(run.status==='failed'){
             statusEl.textContent = `生成失败：${run.result}`;
@@ -152,12 +187,8 @@ async function pollRun(runId) {
                 : '生成中…';
             setTimeout(() => pollRun(runId), 1000);
         } else if (run.status === 'awaiting_outline_approval') {
-            outlineVersion = run.outline_version ?? 0;
-            intentEl.textContent = `等待确认提纲 v${outlineVersion}`;
             statusEl.textContent = run.outline;
             outlineMessage.textContent = run.outline_changes ? `本轮改动：${run.outline_changes}` : '';
-            document.getElementById('outline-history').hidden = !run.previous_outline;
-            document.getElementById('previous-outline').textContent = run.previous_outline ?? '';
         } else if (run.status === 'completed') {
             const materials = run.evidence?.length ? run.evidence :
                 (run.materials ?? []).map((material, index) => ({ ...material, id: String(index + 1) }));

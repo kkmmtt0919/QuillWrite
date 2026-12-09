@@ -19,19 +19,25 @@ type Material struct {
 }
 
 type Route struct {
-	ID               string              `json:"id"`
-	Status           string              `json:"status"`
-	Result           string              `json:"result"`
-	Topic            string              `json:"topic"`
-	Intent           string              `json:"intent"`
-	Source           string              `json:"source,omitempty"`
-	Outline          string              `json:"outline,omitempty"`
-	OutlineVersion   int                 `json:"outline_version"`
-	PreviousOutline  string              `json:"previous_outline,omitempty"`
-	OutlineChanges   string              `json:"outline_changes,omitempty"`
-	Materials        []Material          `json:"materials,omitempty"`
-	Evidence         []EvidenceParagraph `json:"evidence,omitempty"`
-	CitationWarnings []string            `json:"citation_warnings,omitempty"`
+	ID               string                `json:"id"`
+	Status           string                `json:"status"`
+	Result           string                `json:"result"`
+	Topic            string                `json:"topic"`
+	Intent           string                `json:"intent"`
+	Source           string                `json:"source,omitempty"`
+	Outline          string                `json:"outline,omitempty"`
+	OutlineVersion   int                   `json:"outline_version"`
+	PreviousOutline  string                `json:"previous_outline,omitempty"`
+	OutlineHistory   []OutlineHistoryEntry `json:"outline_history,omitempty"`
+	OutlineChanges   string                `json:"outline_changes,omitempty"`
+	Materials        []Material            `json:"materials,omitempty"`
+	Evidence         []EvidenceParagraph   `json:"evidence,omitempty"`
+	CitationWarnings []string              `json:"citation_warnings,omitempty"`
+}
+
+type OutlineHistoryEntry struct {
+	Version int    `json:"version"`
+	Text    string `json:"text"`
 }
 
 type CreateRunInput struct {
@@ -86,6 +92,15 @@ func mockModelIntent(input string) (string, error) {
 		return "rewrite", nil
 	}
 	return "unclear", nil
+}
+
+func logModelStage(taskID, stage string, started time.Time, err error) {
+	elapsed := time.Since(started).Round(time.Millisecond)
+	if err != nil {
+		log.Printf("任务 %s | %s | 耗时=%s | 失败: %v", taskID, stage, elapsed, err)
+		return
+	}
+	log.Printf("任务 %s | %s | 耗时=%s | 成功", taskID, stage, elapsed)
 }
 
 func main() {
@@ -166,17 +181,22 @@ func main() {
 			}
 		}
 		var decision IntentDecision
+		classificationStarted := time.Now()
+		classificationSource := "规则"
 		intent, err := resolveIntent(input.Topic, func(string) (string, error) {
+			classificationSource = "Kimi"
 			var classifyErr error
 			decision, classifyErr = classifyWithMoonshot(input)
 			return decision.Intent, classifyErr
 		})
+		classificationElapsed := time.Since(classificationStarted).Round(time.Microsecond)
 		if err != nil {
-			log.Printf("意图识别失败: %v", err)
+			log.Printf("提交失败 | 意图识别 | 来源=%s | 耗时=%s | %v", classificationSource, classificationElapsed, err)
 			http.Error(w, "意图识别服务暂时不可用", http.StatusBadGateway)
 			return
 		}
 		if intent == "unclear" {
+			log.Printf("提交待澄清 | 意图识别 | 来源=%s | 耗时=%s", classificationSource, classificationElapsed)
 			question := strings.TrimSpace(decision.Clarification)
 			if question == "" {
 				question = "你想写一篇新文章、润色原文，还是综合几份资料？"
@@ -224,6 +244,7 @@ func main() {
 
 		runs[id] = run
 		mu.Unlock()
+		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
 
 		go func(taskID, intent, topic, source, referenceText string) {
 			var result, outline string
@@ -233,9 +254,8 @@ func main() {
 			if intent == "rewrite" {
 				started := time.Now()
 				rewritten, err := rewriteWithMoonshot(topic, source, referenceText)
-				log.Printf("任务 %s：Moonshot 调用耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
+				logModelStage(taskID, "改写", started, err)
 				if err != nil {
-					log.Printf("任务 %s 改写失败: %v", taskID, err)
 					status = "failed"
 					result = "改写失败，请稍后重试。"
 				} else {
@@ -245,9 +265,8 @@ func main() {
 				started := time.Now()
 				var err error
 				outline, err = generateOutline(topic)
-				log.Printf("任务 %s：提纲生成耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
+				logModelStage(taskID, "生成提纲", started, err)
 				if err != nil {
-					log.Printf("任务 %s 提纲生成失败: %v", taskID, err)
 					status = "failed"
 					result = "提纲生成失败，请重新提交。"
 				} else {
@@ -260,9 +279,8 @@ func main() {
 				}
 				started := time.Now()
 				synthesized, err := synthesizeWithMoonshot(topic, numberedMaterials.String())
-				log.Printf("任务 %s：Moonshot 调用耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
+				logModelStage(taskID, "综合资料", started, err)
 				if err != nil {
-					log.Printf("任务 %s 综合失败: %v", taskID, err)
 					status = "failed"
 					result = "综合失败，请稍后重试。"
 				} else {
@@ -317,9 +335,10 @@ func main() {
 			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
 			return
 		}
+		started := time.Now()
 		revision, err := reviseOutline(run.Topic, run.Outline, input.Feedback)
+		logModelStage(id, "生成修订提纲", started, err)
 		if err != nil {
-			log.Printf("任务 %s 提纲修订失败: %v", id, err)
 			http.Error(w, "提纲修订失败，当前版本仍可使用。", http.StatusBadGateway)
 			return
 		}
@@ -335,6 +354,11 @@ func main() {
 			return
 		}
 		updated := current
+		history := append([]OutlineHistoryEntry(nil), current.OutlineHistory...)
+		if len(history) == 0 && current.PreviousOutline != "" {
+			history = append(history, OutlineHistoryEntry{Version: current.OutlineVersion - 1, Text: current.PreviousOutline})
+		}
+		updated.OutlineHistory = append(history, OutlineHistoryEntry{Version: current.OutlineVersion, Text: current.Outline})
 		updated.PreviousOutline = current.Outline
 		updated.Outline = revision.Outline
 		updated.OutlineChanges = revision.Changes
@@ -388,10 +412,9 @@ func main() {
 		go func(taskID, topic, approvedOutline string) {
 			started := time.Now()
 			result, err := draftFromOutline(topic, approvedOutline)
-			log.Printf("任务 %s：正文生成耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
+			logModelStage(taskID, "生成正文", started, err)
 			status := "completed"
 			if err != nil {
-				log.Printf("任务 %s 正文生成失败: %v", taskID, err)
 				result = "正文生成失败，请重新提交。"
 				status = "failed"
 			}
