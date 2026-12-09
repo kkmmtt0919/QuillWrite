@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"writing-workbench/internal/intent"
+	"writing-workbench/internal/model"
 )
 
 type Material struct {
@@ -57,6 +58,7 @@ func logModelStage(taskID, stage string, started time.Time, err error) {
 }
 
 func main() {
+	moonshot := model.Moonshot{}
 	runs := map[string]Route{
 		"1": {ID: "1", Status: "running", Result: "", Topic: "topic1"},
 		"2": {ID: "2", Status: "completed", Result: "success", Topic: "topic2"},
@@ -136,13 +138,17 @@ func main() {
 				return
 			}
 		}
-		var decision IntentDecision
+		var decision model.IntentDecision
 		classificationStarted := time.Now()
 		classificationSource := "规则"
 		intent, err := intent.Resolve(input.Topic, func(string) (string, error) {
 			classificationSource = "Kimi"
 			var classifyErr error
-			decision, classifyErr = classifyWithMoonshot(input)
+			names := make([]string, 0, len(input.Materials))
+			for _, material := range input.Materials {
+				names = append(names, material.Name)
+			}
+			decision, classifyErr = moonshot.Classify(input.Topic, strings.TrimSpace(input.Source) != "", names)
 			return decision.Intent, classifyErr
 		})
 		classificationElapsed := time.Since(classificationStarted).Round(time.Microsecond)
@@ -209,7 +215,7 @@ func main() {
 
 			if intent == "rewrite" {
 				started := time.Now()
-				rewritten, err := rewriteWithMoonshot(topic, source, referenceText)
+				rewritten, err := moonshot.Rewrite(topic, source, referenceText)
 				logModelStage(taskID, "改写", started, err)
 				if err != nil {
 					status = "failed"
@@ -220,7 +226,7 @@ func main() {
 			} else if intent == "create" {
 				started := time.Now()
 				var err error
-				outline, err = generateOutline(topic)
+				outline, err = moonshot.GenerateOutline(topic)
 				logModelStage(taskID, "生成提纲", started, err)
 				if err != nil {
 					status = "failed"
@@ -234,7 +240,7 @@ func main() {
 					fmt.Fprintf(&numberedMaterials, "[%s] %s\n%s\n\n", paragraph.ID, paragraph.Name, paragraph.Text)
 				}
 				started := time.Now()
-				synthesized, err := synthesizeWithMoonshot(topic, numberedMaterials.String())
+				synthesized, err := moonshot.Synthesize(topic, numberedMaterials.String())
 				logModelStage(taskID, "综合资料", started, err)
 				if err != nil {
 					status = "failed"
@@ -292,7 +298,7 @@ func main() {
 			return
 		}
 		started := time.Now()
-		revision, err := reviseOutline(run.Topic, run.Outline, input.Feedback)
+		revision, err := moonshot.ReviseOutline(run.Topic, run.Outline, input.Feedback)
 		logModelStage(id, "生成修订提纲", started, err)
 		if err != nil {
 			http.Error(w, "提纲修订失败，当前版本仍可使用。", http.StatusBadGateway)
@@ -368,7 +374,7 @@ func main() {
 		mu.Unlock()
 		go func(taskID, topic, approvedOutline string) {
 			started := time.Now()
-			result, err := draftFromOutline(topic, approvedOutline)
+			result, err := moonshot.DraftFromOutline(topic, approvedOutline)
 			logModelStage(taskID, "生成正文", started, err)
 			status := "completed"
 			if err != nil {
