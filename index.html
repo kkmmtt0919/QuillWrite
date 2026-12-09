@@ -42,8 +42,9 @@
         <textarea id="outline-feedback" placeholder="例如：删掉背景历史，加入 context 取消任务的例子"></textarea>
         <button id="revise-outline" type="button">按意见修改</button>
         <button id="approve-outline" type="button">确认这版，生成正文</button>
-        <p id="outline-message" role="status"></p>
     </section>
+    <button id="retry-draft" type="button" hidden>按已确认的提纲重试正文</button>
+    <p id="outline-message" role="status"></p>
     <details id="outline-history" hidden>
         <summary id="outline-history-title">查看历史版本提纲</summary>
         <div id="outline-history-versions"></div>
@@ -112,6 +113,7 @@
         const intentEl = document.getElementById('run-intent');
         const approveBtn = document.getElementById('approve-outline');
         const reviseBtn = document.getElementById('revise-outline');
+        const retryDraftBtn = document.getElementById('retry-draft');
         const outlineControls = document.getElementById('outline-controls');
         const feedbackEl = document.getElementById('outline-feedback');
         const outlineMessage = document.getElementById('outline-message');
@@ -171,6 +173,7 @@ async function pollRun(runId) {
             ? '文章提纲'
             : isSynthesis ? '综合结果' : run.intent === 'create' ? '文章正文' : '改写结果';
         outlineControls.hidden = run.status !== 'awaiting_outline_approval';
+        retryDraftBtn.hidden = run.status !== 'failed' || run.intent !== 'create' || !run.outline;
         outlineHistory.hidden = run.intent !== 'create' || !run.outline;
         if (run.intent === 'create') {
             outlineVersion = run.outline_version ?? 0;
@@ -266,10 +269,12 @@ async function pollRun(runId) {
         }
     }
         async function submitOutlineAction(action, feedback) {
-            if (approveBtn.disabled || reviseBtn.disabled) return;
+            if (approveBtn.disabled || reviseBtn.disabled || retryDraftBtn.disabled) return;
             approveBtn.disabled = true;
             reviseBtn.disabled = true;
-            outlineMessage.textContent = feedback ? '正在修改提纲…' : '正在确认…';
+            retryDraftBtn.disabled = true;
+            outlineMessage.textContent = feedback ? '正在修改提纲…' :
+                action === 'retry-draft' ? '正在重新启动正文生成…' : '正在确认…';
 
             try {
                 const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/${action}`, {
@@ -282,16 +287,19 @@ async function pollRun(runId) {
                     return;
                 }
                 if (feedback) feedbackEl.value = '';
+                outlineMessage.textContent = '';
                 await pollRun(runId);
             } catch {
                 outlineMessage.textContent = '请求失败，请重试。';
             } finally {
                 approveBtn.disabled = false;
                 reviseBtn.disabled = false;
+                retryDraftBtn.disabled = false;
             }
         }
 
         approveBtn.addEventListener('click', () => submitOutlineAction('approve'));
+        retryDraftBtn.addEventListener('click', () => submitOutlineAction('retry-draft'));
         reviseBtn.addEventListener('click', () => {
             const feedback = feedbackEl.value.trim();
             if (!feedback) {

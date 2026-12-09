@@ -130,6 +130,9 @@ func main() {
 			}
 			run.Status = "failed"
 			run.Result = "上次生成因服务重启而中断，请重新提交。"
+			if run.Intent == "create" && strings.TrimSpace(run.Outline) != "" {
+				run.Result = "正文生成因服务重启而中断，可以按已确认的提纲重试。"
+			}
 			runs[id] = run
 			changed = true
 		}
@@ -373,7 +376,7 @@ func main() {
 		w.WriteHeader(http.StatusCreated)
 	})
 
-	mux.HandleFunc("POST /api/runs/{id}/approve", func(w http.ResponseWriter, r *http.Request) {
+	startDraft := func(w http.ResponseWriter, r *http.Request, expectedStatus string) {
 		id := r.PathValue("id")
 		var input struct {
 			Version *int `json:"outline_version"`
@@ -391,21 +394,22 @@ func main() {
 			return
 		}
 
-		if run.Status != "awaiting_outline_approval" || run.OutlineVersion != *input.Version || strings.TrimSpace(run.Outline) == "" {
+		if run.Intent != "create" || run.Status != expectedStatus || run.OutlineVersion != *input.Version || strings.TrimSpace(run.Outline) == "" {
 			mu.Unlock()
-			http.Error(w, "这份提纲当前不能确认，请刷新页面。", http.StatusConflict)
+			http.Error(w, "任务状态或提纲版本已变更，请刷新页面。", http.StatusConflict)
 			return
 		}
 
 		approved := run
 		approved.Status = "running"
+		approved.Result = ""
 		runs[id] = approved
 
 		if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
 			runs[id] = run
 			mu.Unlock()
-			log.Printf("保存提纲确认失败: %v", err)
-			http.Error(w, "保存确认失败，请重试。", http.StatusInternalServerError)
+			log.Printf("保存正文生成状态失败: %v", err)
+			http.Error(w, "无法保存正文生成状态，请重试。", http.StatusInternalServerError)
 			return
 		}
 		mu.Unlock()
@@ -415,7 +419,7 @@ func main() {
 			logModelStage(taskID, "生成正文", started, err)
 			status := "completed"
 			if err != nil {
-				result = "正文生成失败，请重新提交。"
+				result = "正文生成失败，可以按已确认的提纲重试。"
 				status = "failed"
 			}
 
@@ -431,6 +435,12 @@ func main() {
 		}(id, run.Topic, run.Outline)
 
 		w.WriteHeader(http.StatusAccepted)
+	}
+	mux.HandleFunc("POST /api/runs/{id}/approve", func(w http.ResponseWriter, r *http.Request) {
+		startDraft(w, r, "awaiting_outline_approval")
+	})
+	mux.HandleFunc("POST /api/runs/{id}/retry-draft", func(w http.ResponseWriter, r *http.Request) {
+		startDraft(w, r, "failed")
 	})
 
 	const addr = "127.0.0.1:8091"
