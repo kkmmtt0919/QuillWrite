@@ -18,6 +18,12 @@
         white-space: pre-wrap;
         overflow-wrap: anywhere;
     }
+
+    #run-materials p:target {
+        background: #fff3bf;
+        outline: 2px solid #d99a00;
+        scroll-margin-top: 16px;
+    }
 </style>
 <head>
     <meta charset="UTF-8">
@@ -153,26 +159,27 @@ async function pollRun(runId) {
             document.getElementById('outline-history').hidden = !run.previous_outline;
             document.getElementById('previous-outline').textContent = run.previous_outline ?? '';
         } else if (run.status === 'completed') {
-            const materials = run.materials ?? [];
+            const materials = run.evidence?.length ? run.evidence :
+                (run.materials ?? []).map((material, index) => ({ ...material, id: String(index + 1) }));
             const materialsEl = document.getElementById('run-materials');
             materialsEl.replaceChildren();
             statusEl.textContent = run.result;
 
             if (run.intent === 'synthesize' && materials.length > 0) {
-                materials.forEach((material, index) => {
-                    const number = index + 1;
+                const knownIDs = new Set(materials.map(material => material.id));
+                materials.forEach(material => {
                     const materialEl = document.createElement('p');
-                    materialEl.id = `material-${number}`;
-                    materialEl.textContent = `[${number}] ${material.name}：\n${material.text}`;
+                    materialEl.id = `material-${material.id}`;
+                    materialEl.textContent = `[${material.id}] ${material.name}：\n${material.text}`;
                     materialsEl.append(materialEl);
                 });
 
                 statusEl.replaceChildren();
-                for (const part of run.result.split(/(\[\d+\])/)) {
-                    const match = part.match(/^\[(\d+)\]$/);
-                    const number = match ? Number(match[1]) : 0;
+                for (const part of run.result.split(/(\[\d+(?:\.\d+)*\])/)) {
+                    const match = part.match(/^\[(\d+(?:\.\d+)*)\]$/);
+                    const number = match?.[1];
 
-                    if (number >= 1 && number <= materials.length) {
+                    if (knownIDs.has(number)) {
                         const link = document.createElement('a');
                         link.href = `#material-${number}`;
                         link.textContent = part;
@@ -183,7 +190,10 @@ async function pollRun(runId) {
                 }
             }
             if (run.intent=="synthesize") {
-                intentEl.textContent = `已识别：综合资料`;
+                const warnings = run.citation_warnings ?? [];
+                intentEl.textContent = warnings.length
+                    ? `已识别：综合资料 · 引用待核对（${warnings.join('；')}）`
+                    : '已识别：综合资料';
             } 
             if (run.intent=="rewrite") {
                 intentEl.textContent = `已识别：改写内容`;

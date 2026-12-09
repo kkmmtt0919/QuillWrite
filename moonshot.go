@@ -214,7 +214,8 @@ func parseIntentDecision(result string, materialCount int) (IntentDecision, erro
 func synthesizeWithMoonshot(topic, numberedMaterials string) (string, error) {
 	prompt := "只依据提供的材料写综合稿。" +
 		"材料结论有分歧时，分别报告，不擅自合并成一个数字。" +
-		"每个来自材料的数字后都加上来源编号，例如 [1] 或 [2]。"
+		"每条事实或数字后紧跟支持它的段落编号，例如 [1.2] 或 [2.3]。" +
+		"只使用输入里提供的完整编号，每个编号单独用方括号，不要杜撰引用。"
 	message := fmt.Sprintf("写作要求：%s\n\n参考材料：\n%s", topic, numberedMaterials)
 	return callMoonshot(prompt, message)
 }

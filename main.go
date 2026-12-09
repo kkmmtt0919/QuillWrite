@@ -19,17 +19,19 @@ type Material struct {
 }
 
 type Route struct {
-	ID              string     `json:"id"`
-	Status          string     `json:"status"`
-	Result          string     `json:"result"`
-	Topic           string     `json:"topic"`
-	Intent          string     `json:"intent"`
-	Source          string     `json:"source,omitempty"`
-	Outline         string     `json:"outline,omitempty"`
-	OutlineVersion  int        `json:"outline_version"`
-	PreviousOutline string     `json:"previous_outline,omitempty"`
-	OutlineChanges  string     `json:"outline_changes,omitempty"`
-	Materials       []Material `json:"materials,omitempty"`
+	ID               string              `json:"id"`
+	Status           string              `json:"status"`
+	Result           string              `json:"result"`
+	Topic            string              `json:"topic"`
+	Intent           string              `json:"intent"`
+	Source           string              `json:"source,omitempty"`
+	Outline          string              `json:"outline,omitempty"`
+	OutlineVersion   int                 `json:"outline_version"`
+	PreviousOutline  string              `json:"previous_outline,omitempty"`
+	OutlineChanges   string              `json:"outline_changes,omitempty"`
+	Materials        []Material          `json:"materials,omitempty"`
+	Evidence         []EvidenceParagraph `json:"evidence,omitempty"`
+	CitationWarnings []string            `json:"citation_warnings,omitempty"`
 }
 
 type CreateRunInput struct {
@@ -196,7 +198,11 @@ func main() {
 			http.Error(w, "请提供原文内容，或明确指定哪份附件作为底稿。", http.StatusUnprocessableEntity)
 			return
 		}
-		if intent == "synthesize" && len(input.Materials) == 0 {
+		var evidence []EvidenceParagraph
+		if intent == "synthesize" {
+			evidence = collectEvidence(input.Materials)
+		}
+		if intent == "synthesize" && len(evidence) == 0 {
 			http.Error(w, "请上传要综合的材料。", http.StatusUnprocessableEntity)
 			return
 		}
@@ -213,6 +219,7 @@ func main() {
 			Intent:    intent,
 			Source:    input.Source,
 			Materials: input.Materials,
+			Evidence:  evidence,
 		}
 
 		runs[id] = run
@@ -220,6 +227,7 @@ func main() {
 
 		go func(taskID, intent, topic, source, referenceText string) {
 			var result, outline string
+			var warnings []string
 			status := "completed"
 
 			if intent == "rewrite" {
@@ -246,12 +254,12 @@ func main() {
 					status = "awaiting_outline_approval"
 				}
 			} else if intent == "synthesize" {
-				var numberedMaterials string
-				for i, material := range input.Materials {
-					numberedMaterials += fmt.Sprintf("[%d] %s\n%s\n\n", i+1, material.Name, material.Text)
+				var numberedMaterials strings.Builder
+				for _, paragraph := range evidence {
+					fmt.Fprintf(&numberedMaterials, "[%s] %s\n%s\n\n", paragraph.ID, paragraph.Name, paragraph.Text)
 				}
 				started := time.Now()
-				synthesized, err := synthesizeWithMoonshot(topic, numberedMaterials)
+				synthesized, err := synthesizeWithMoonshot(topic, numberedMaterials.String())
 				log.Printf("任务 %s：Moonshot 调用耗时 %s", taskID, time.Since(started).Round(time.Millisecond))
 				if err != nil {
 					log.Printf("任务 %s 综合失败: %v", taskID, err)
@@ -259,6 +267,7 @@ func main() {
 					result = "综合失败，请稍后重试。"
 				} else {
 					result = synthesized
+					warnings = citationWarnings(result, evidence)
 				}
 			} else {
 				time.Sleep(5 * time.Second)
@@ -270,6 +279,7 @@ func main() {
 			run.Status = status
 			run.Result = result
 			run.Outline = outline
+			run.CitationWarnings = warnings
 			if outline != "" {
 				run.OutlineVersion = 1
 			}
