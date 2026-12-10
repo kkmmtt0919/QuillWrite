@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"encoding/json"
@@ -12,7 +12,7 @@ type RunSnapshot struct {
 	NextID int                    `json:"next_id"`
 }
 
-func saveSnapshot(snapshot RunSnapshot) error {
+func SaveSnapshot(snapshot RunSnapshot) error {
 	data, err := json.MarshalIndent(snapshot, "", "  ")
 	if err != nil {
 		return err
@@ -23,7 +23,7 @@ func saveSnapshot(snapshot RunSnapshot) error {
 	return os.Rename("runs.json.tmp", "runs.json")
 }
 
-func loadSnapshot() (RunSnapshot, error) {
+func LoadSnapshot() (RunSnapshot, error) {
 	var snapshot RunSnapshot
 	data, err := os.ReadFile("runs.json")
 	if err != nil {

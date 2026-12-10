@@ -9,6 +9,7 @@ import (
 
 	"writing-workbench/internal/httpapi"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/store"
 	"writing-workbench/internal/writing"
 )
 
@@ -20,7 +21,7 @@ func main() {
 		"3": {ID: "3", Status: "failed", Result: "error", Topic: "topic3"},
 	}
 	nextID := 4
-	snapshot, err := loadSnapshot()
+	snapshot, err := store.LoadSnapshot()
 	switch {
 	case os.IsNotExist(err):
 		// 第一次运行，没有快照，使用上面初始化的任务和编号。
@@ -48,13 +49,13 @@ func main() {
 		}
 
 		if changed {
-			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+			if err := store.SaveSnapshot(store.RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
 				log.Printf("保存中断状态失败: %v", err)
 			}
 		}
 	}
 	handler := httpapi.NewHandler(runs, nextID, moonshot, func(runs map[string]writing.Run, nextID int) error {
-		return saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID})
+		return store.SaveSnapshot(store.RunSnapshot{Runs: runs, NextID: nextID})
 	})
 
 	const addr = "127.0.0.1:8091"
