@@ -36,9 +36,12 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 			result = rewritten
 		}
 	} else if intent == "create" {
+		if run.WritingMode == "direct" {
+			return GenerateDraft(run, moonshot)
+		}
 		started := time.Now()
 		var err error
-		outline, err = moonshot.GenerateOutline(topic)
+		outline, err = moonshot.GenerateOutline(topic, run.Genre, run.TargetWords)
 		LogModelStage(taskID, "生成提纲", started, err)
 		if err != nil {
 			status = "failed"
@@ -78,12 +81,15 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 
 func GenerateDraft(run Run, moonshot model.Moonshot) Run {
 	started := time.Now()
-	result, err := moonshot.DraftFromOutline(run.Topic, run.Outline)
+	result, err := moonshot.DraftFromOutline(run.Topic, run.Outline, run.Genre, run.TargetWords)
 	LogModelStage(run.ID, "生成正文", started, err)
 	run.Status = "completed"
 	if err != nil {
 		run.Status = "failed"
 		result = "正文生成失败，可以按已确认的提纲重试。"
+		if run.WritingMode == "direct" {
+			result = "正文生成失败，请重新提交。"
+		}
 	}
 	run.Result = result
 	return run

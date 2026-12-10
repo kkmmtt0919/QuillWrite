@@ -167,7 +167,7 @@ async function pollRun(runId) {
 
         const isOutlineStage = run.intent === 'create' && (
             run.status === 'awaiting_outline_approval' ||
-            (run.status === 'running' && !run.outline)
+            (run.status === 'running' && !run.outline && run.writing_mode !== 'direct')
         );
         document.getElementById('run-result-title').textContent = isOutlineStage
             ? '文章提纲'
@@ -212,7 +212,7 @@ async function pollRun(runId) {
         }
         if (run.status === 'running') {
             statusEl.textContent = run.intent === 'create'
-                ? (isOutlineStage ? '正在生成提纲…' : '正在按已确认的提纲写正文…')
+                ? (isOutlineStage ? '正在生成提纲…' : run.writing_mode === 'direct' ? '正在生成正文…' : '正在按已确认的提纲写正文…')
                 : '生成中…';
             setTimeout(() => pollRun(runId), 1000);
         } else if (run.status === 'awaiting_outline_approval') {

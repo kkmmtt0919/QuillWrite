@@ -110,8 +110,22 @@ func (Moonshot) Rewrite(topic, source, referenceText string) (string, error) {
 	return callMoonshot("按要求改写原文，保留原意，只输出改写后的文字。", message)
 }
 
-func (Moonshot) GenerateOutline(topic string) (string, error) {
-	const prompt = "根据用户的写作要求，输出一份适合约400字中文正文的提纲。" +
+func writingInstructions(genre string, words int) string {
+	if words <= 0 {
+		words = 400
+	}
+	styles := map[string]string{
+		"xiaohongshu":   "开头明确读者关注的问题，用短段落和具体建议。",
+		"douyin":        "写成自然口播，尽快切入主题，多用短句。",
+		"press_release": "开头交代核心事实，再补背景和细节，缺失的事实标为待补。",
+		"essay":         "用具体场景和细节展开，语气服从用户要求。",
+		"copy":          "突出读者和核心信息，语言简洁。",
+	}
+	return fmt.Sprintf("正文默认目标约%d字，遵守用户明确给出的篇幅上限和风格要求。%s", words, styles[genre])
+}
+
+func (Moonshot) GenerateOutline(topic, genre string, words int) (string, error) {
+	prompt := "根据用户要求输出提纲。" + writingInstructions(genre, words) +
 		"提纲控制在约200字。用一行概括标题、读者和目标，再列3到4个编号章节。" +
 		"每节用一到两条短句写问题、关键要点或拟采用的例子。" +
 		"使用简短条目，不展开成文章段落，不编造资料。只输出提纲。"
@@ -123,8 +137,8 @@ type OutlineRevision struct {
 	Changes string `json:"changes"`
 }
 
-func (Moonshot) ReviseOutline(topic, outline, feedback string) (OutlineRevision, error) {
-	const prompt = "按本轮修改意见修改一份用于约400字中文正文的提纲。" +
+func (Moonshot) ReviseOutline(topic, outline, feedback, genre string, words int) (OutlineRevision, error) {
+	prompt := "按本轮修改意见修改提纲。" + writingInstructions(genre, words) +
 		"落实具体的增、删、改要求，并保留未要求改变的内容。不要只换同义词来假装完成修改。" +
 		"新版提纲控制在约200字，保留简短编号条目。" +
 		"不要编造资料，不要写正文。只输出JSON，outline 是完整新版提纲，changes 是实际改动的简短说明。"
@@ -147,11 +161,13 @@ func (Moonshot) ReviseOutline(topic, outline, feedback string) (OutlineRevision,
 	return revision, nil
 }
 
-func (Moonshot) DraftFromOutline(topic, outline string) (string, error) {
-	const prompt = "依据已确认提纲撰写完整中文正文，测试版约400字，目标范围360到440字。" +
-		"落实提纲中的关键观点和示例，不要把已删去的内容加回来。" +
-		"保留原始要求中与提纲一致的约束，不编造事实。只输出正文。"
-	message := fmt.Sprintf("原写作要求：\n%s\n\n已确认提纲：\n%s", topic, outline)
+func (Moonshot) DraftFromOutline(topic, outline, genre string, words int) (string, error) {
+	prompt := "按要求撰写中文稿件，不编造事实。只输出正文。" + writingInstructions(genre, words)
+	message := topic
+	if outline != "" {
+		prompt += "依据已确认提纲写作，落实关键观点和示例，保留原始要求中与提纲一致的约束。"
+		message = fmt.Sprintf("原写作要求：\n%s\n\n已确认提纲：\n%s", topic, outline)
+	}
 	return callMoonshotWithEffort(prompt, message, "low")
 }
 

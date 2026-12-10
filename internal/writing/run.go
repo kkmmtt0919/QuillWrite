@@ -11,6 +11,9 @@ type Run struct {
 	Result           string                `json:"result"`
 	Topic            string                `json:"topic"`
 	Intent           string                `json:"intent"`
+	Genre            string                `json:"genre,omitempty"`
+	TargetWords      int                   `json:"target_words,omitempty"`
+	WritingMode      string                `json:"writing_mode,omitempty"`
 	Source           string                `json:"source,omitempty"`
 	Outline          string                `json:"outline,omitempty"`
 	OutlineVersion   int                   `json:"outline_version"`

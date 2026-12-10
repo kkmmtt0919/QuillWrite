@@ -18,7 +18,8 @@ func detectIntent(input string) string {
 		(matchesAny(input, "整理") && matchesAny(input, "措辞"))
 	synthesize := matchesAny(input, "综合", "整理", "总结", "融合", "汇总", "整合", "归纳") &&
 		matchesAny(input, "两份", "三份", "多份", "几份", "这两篇", "这几篇", "多篇", "多篇报告", "参考资料", "上传的材料", "提供的材料", "两篇", "两组", "两个材料", "两个文件", "文件二")
-	create := matchesAny(input, "写一篇", "写一份", "写稿", "撰写", "写评论", "基于热搜写", "根据热搜写")
+	create := matchesAny(input, "写一篇", "写一份", "写稿", "撰写", "写评论", "基于热搜写", "根据热搜写") ||
+		(!rewrite && matchesAny(input, "写", "生成") && matchesAny(input, "文案", "新闻稿", "散文"))
 
 	switch {
 	case rewrite && (synthesize || create):

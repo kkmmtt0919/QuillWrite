@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"writing-workbench/internal/intent"
+	intentrules "writing-workbench/internal/intent"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/writing"
 )
@@ -60,7 +60,7 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 		var decision model.IntentDecision
 		classificationStarted := time.Now()
 		classificationSource := "规则"
-		intent, err := intent.Resolve(input.Topic, func(string) (string, error) {
+		intent, err := intentrules.Resolve(input.Topic, func(string) (string, error) {
 			classificationSource = "Kimi"
 			var classifyErr error
 			names := make([]string, 0, len(input.Materials))
@@ -123,6 +123,9 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 			Evidence:  evidence,
 		}
 
+		if intent == "create" {
+			run.Genre, run.TargetWords, run.WritingMode = intentrules.CreateOptions(input.Topic)
+		}
 		runs[id] = run
 		mu.Unlock()
 		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
@@ -165,7 +168,7 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 			return
 		}
 		started := time.Now()
-		revision, err := moonshot.ReviseOutline(run.Topic, run.Outline, input.Feedback)
+		revision, err := moonshot.ReviseOutline(run.Topic, run.Outline, input.Feedback, run.Genre, run.TargetWords)
 		writing.LogModelStage(id, "生成修订提纲", started, err)
 		if err != nil {
 			http.Error(w, "提纲修订失败，当前版本仍可使用。", http.StatusBadGateway)
