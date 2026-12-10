@@ -1,4 +1,4 @@
-package main
+package writing
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ type EvidenceParagraph struct {
 var paragraphBreak = regexp.MustCompile(`\n[\t ]*\n`)
 var citationMarker = regexp.MustCompile(`\[([0-9]+(?:\.[0-9]+)*)\]`)
 
-func collectEvidence(materials []Material) []EvidenceParagraph {
+func CollectEvidence(materials []Material) []EvidenceParagraph {
 	var evidence []EvidenceParagraph
 	for i, material := range materials {
 		text := strings.ReplaceAll(material.Text, "\r\n", "\n")

@@ -1,9 +1,9 @@
-package main
+package writing
 
 import "testing"
 
 func TestParagraphCitations(t *testing.T) {
-	evidence := collectEvidence([]Material{
+	evidence := CollectEvidence([]Material{
 		{Name: "报告A.txt", Text: "范围\r\n\r\n预计同比增长 10%\r\n\r\n依据"},
 		{Name: "报告B.txt", Text: "范围\n\n依据\n\n预计同比增长 4%"},
 	})

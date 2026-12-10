@@ -1,0 +1,34 @@
+package writing
+
+type Material struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+type Run struct {
+	ID               string                `json:"id"`
+	Status           string                `json:"status"`
+	Result           string                `json:"result"`
+	Topic            string                `json:"topic"`
+	Intent           string                `json:"intent"`
+	Source           string                `json:"source,omitempty"`
+	Outline          string                `json:"outline,omitempty"`
+	OutlineVersion   int                   `json:"outline_version"`
+	PreviousOutline  string                `json:"previous_outline,omitempty"`
+	OutlineHistory   []OutlineHistoryEntry `json:"outline_history,omitempty"`
+	OutlineChanges   string                `json:"outline_changes,omitempty"`
+	Materials        []Material            `json:"materials,omitempty"`
+	Evidence         []EvidenceParagraph   `json:"evidence,omitempty"`
+	CitationWarnings []string              `json:"citation_warnings,omitempty"`
+}
+
+type OutlineHistoryEntry struct {
+	Version int    `json:"version"`
+	Text    string `json:"text"`
+}
+
+type CreateRunInput struct {
+	Topic     string     `json:"topic"`
+	Source    string     `json:"source"`
+	Materials []Material `json:"materials,omitempty"`
+}

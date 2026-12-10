@@ -13,53 +13,12 @@ import (
 
 	"writing-workbench/internal/intent"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/writing"
 )
-
-type Material struct {
-	Name string `json:"name"`
-	Text string `json:"text"`
-}
-
-type Route struct {
-	ID               string                `json:"id"`
-	Status           string                `json:"status"`
-	Result           string                `json:"result"`
-	Topic            string                `json:"topic"`
-	Intent           string                `json:"intent"`
-	Source           string                `json:"source,omitempty"`
-	Outline          string                `json:"outline,omitempty"`
-	OutlineVersion   int                   `json:"outline_version"`
-	PreviousOutline  string                `json:"previous_outline,omitempty"`
-	OutlineHistory   []OutlineHistoryEntry `json:"outline_history,omitempty"`
-	OutlineChanges   string                `json:"outline_changes,omitempty"`
-	Materials        []Material            `json:"materials,omitempty"`
-	Evidence         []EvidenceParagraph   `json:"evidence,omitempty"`
-	CitationWarnings []string              `json:"citation_warnings,omitempty"`
-}
-
-type OutlineHistoryEntry struct {
-	Version int    `json:"version"`
-	Text    string `json:"text"`
-}
-
-type CreateRunInput struct {
-	Topic     string     `json:"topic"`
-	Source    string     `json:"source"`
-	Materials []Material `json:"materials,omitempty"`
-}
-
-func logModelStage(taskID, stage string, started time.Time, err error) {
-	elapsed := time.Since(started).Round(time.Millisecond)
-	if err != nil {
-		log.Printf("任务 %s | %s | 耗时=%s | 失败: %v", taskID, stage, elapsed, err)
-		return
-	}
-	log.Printf("任务 %s | %s | 耗时=%s | 成功", taskID, stage, elapsed)
-}
 
 func main() {
 	moonshot := model.Moonshot{}
-	runs := map[string]Route{
+	runs := map[string]writing.Run{
 		"1": {ID: "1", Status: "running", Result: "", Topic: "topic1"},
 		"2": {ID: "2", Status: "completed", Result: "success", Topic: "topic2"},
 		"3": {ID: "3", Status: "failed", Result: "error", Topic: "topic3"},
@@ -125,7 +84,7 @@ func main() {
 	})
 
 	mux.HandleFunc("POST /api/runs", func(w http.ResponseWriter, r *http.Request) {
-		var input CreateRunInput
+		var input writing.CreateRunInput
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			http.Error(w, "Invalid request body", http.StatusBadRequest)
 			return
@@ -180,9 +139,9 @@ func main() {
 			http.Error(w, "请提供原文内容，或明确指定哪份附件作为底稿。", http.StatusUnprocessableEntity)
 			return
 		}
-		var evidence []EvidenceParagraph
+		var evidence []writing.EvidenceParagraph
 		if intent == "synthesize" {
-			evidence = collectEvidence(input.Materials)
+			evidence = writing.CollectEvidence(input.Materials)
 		}
 		if intent == "synthesize" && len(evidence) == 0 {
 			http.Error(w, "请上传要综合的材料。", http.StatusUnprocessableEntity)
@@ -193,7 +152,7 @@ func main() {
 
 		id := strconv.Itoa(nextID)
 		nextID++
-		run := Route{
+		run := writing.Run{
 			ID:        id,
 			Status:    "running",
 			Result:    "",
@@ -208,67 +167,15 @@ func main() {
 		mu.Unlock()
 		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
 
-		go func(taskID, intent, topic, source, referenceText string) {
-			var result, outline string
-			var warnings []string
-			status := "completed"
-
-			if intent == "rewrite" {
-				started := time.Now()
-				rewritten, err := moonshot.Rewrite(topic, source, referenceText)
-				logModelStage(taskID, "改写", started, err)
-				if err != nil {
-					status = "failed"
-					result = "改写失败，请稍后重试。"
-				} else {
-					result = rewritten
-				}
-			} else if intent == "create" {
-				started := time.Now()
-				var err error
-				outline, err = moonshot.GenerateOutline(topic)
-				logModelStage(taskID, "生成提纲", started, err)
-				if err != nil {
-					status = "failed"
-					result = "提纲生成失败，请重新提交。"
-				} else {
-					status = "awaiting_outline_approval"
-				}
-			} else if intent == "synthesize" {
-				var numberedMaterials strings.Builder
-				for _, paragraph := range evidence {
-					fmt.Fprintf(&numberedMaterials, "[%s] %s\n%s\n\n", paragraph.ID, paragraph.Name, paragraph.Text)
-				}
-				started := time.Now()
-				synthesized, err := moonshot.Synthesize(topic, numberedMaterials.String())
-				logModelStage(taskID, "综合资料", started, err)
-				if err != nil {
-					status = "failed"
-					result = "综合失败，请稍后重试。"
-				} else {
-					result = synthesized
-					warnings = citationWarnings(result, evidence)
-				}
-			} else {
-				time.Sleep(5 * time.Second)
-				result = "这是模拟稿件：关于 " + topic + " 的一篇文章。"
-			}
-
+		go func(task writing.Run, referenceText string) {
+			generated := writing.GenerateInitial(task, referenceText, moonshot)
 			mu.Lock()
-			run := runs[taskID]
-			run.Status = status
-			run.Result = result
-			run.Outline = outline
-			run.CitationWarnings = warnings
-			if outline != "" {
-				run.OutlineVersion = 1
-			}
-			runs[taskID] = run
+			runs[task.ID] = generated
 			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
 				log.Printf("保存任务失败: %v", err)
 			}
 			mu.Unlock()
-		}(id, intent, input.Topic, input.Source, references.String())
+		}(run, references.String())
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -299,7 +206,7 @@ func main() {
 		}
 		started := time.Now()
 		revision, err := moonshot.ReviseOutline(run.Topic, run.Outline, input.Feedback)
-		logModelStage(id, "生成修订提纲", started, err)
+		writing.LogModelStage(id, "生成修订提纲", started, err)
 		if err != nil {
 			http.Error(w, "提纲修订失败，当前版本仍可使用。", http.StatusBadGateway)
 			return
@@ -316,11 +223,11 @@ func main() {
 			return
 		}
 		updated := current
-		history := append([]OutlineHistoryEntry(nil), current.OutlineHistory...)
+		history := append([]writing.OutlineHistoryEntry(nil), current.OutlineHistory...)
 		if len(history) == 0 && current.PreviousOutline != "" {
-			history = append(history, OutlineHistoryEntry{Version: current.OutlineVersion - 1, Text: current.PreviousOutline})
+			history = append(history, writing.OutlineHistoryEntry{Version: current.OutlineVersion - 1, Text: current.PreviousOutline})
 		}
-		updated.OutlineHistory = append(history, OutlineHistoryEntry{Version: current.OutlineVersion, Text: current.Outline})
+		updated.OutlineHistory = append(history, writing.OutlineHistoryEntry{Version: current.OutlineVersion, Text: current.Outline})
 		updated.PreviousOutline = current.Outline
 		updated.Outline = revision.Outline
 		updated.OutlineChanges = revision.Changes
@@ -372,26 +279,15 @@ func main() {
 			return
 		}
 		mu.Unlock()
-		go func(taskID, topic, approvedOutline string) {
-			started := time.Now()
-			result, err := moonshot.DraftFromOutline(topic, approvedOutline)
-			logModelStage(taskID, "生成正文", started, err)
-			status := "completed"
-			if err != nil {
-				result = "正文生成失败，可以按已确认的提纲重试。"
-				status = "failed"
-			}
-
+		go func(task writing.Run) {
+			generated := writing.GenerateDraft(task, moonshot)
 			mu.Lock()
-			task := runs[taskID]
-			task.Result = result
-			task.Status = status
-			runs[taskID] = task
+			runs[task.ID] = generated
 			if err := saveSnapshot(RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
 				log.Printf("保存任务失败: %v", err)
 			}
 			mu.Unlock()
-		}(id, run.Topic, run.Outline)
+		}(approved)
 
 		w.WriteHeader(http.StatusAccepted)
 	}
