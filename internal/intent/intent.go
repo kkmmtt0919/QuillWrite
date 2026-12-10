@@ -36,9 +36,10 @@ func detectIntent(input string) string {
 }
 
 func Resolve(input string, fallback func(string) (string, error)) (string, error) {
-	intent := detectIntent(input)
+	classificationInput := normalizeForClassification(input)
+	intent := detectIntent(classificationInput)
 	if intent != "unclear" {
 		return intent, nil
 	}
-	return fallback(input)
+	return fallback(classificationInput)
 }

@@ -60,14 +60,14 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 		var decision model.IntentDecision
 		classificationStarted := time.Now()
 		classificationSource := "规则"
-		intent, err := intentrules.Resolve(input.Topic, func(string) (string, error) {
+		intent, err := intentrules.Resolve(input.Topic, func(classificationInput string) (string, error) {
 			classificationSource = "Kimi"
 			var classifyErr error
 			names := make([]string, 0, len(input.Materials))
 			for _, material := range input.Materials {
 				names = append(names, material.Name)
 			}
-			decision, classifyErr = moonshot.Classify(input.Topic, strings.TrimSpace(input.Source) != "", names)
+			decision, classifyErr = moonshot.Classify(classificationInput, strings.TrimSpace(input.Source) != "", names)
 			return decision.Intent, classifyErr
 		})
 		classificationElapsed := time.Since(classificationStarted).Round(time.Microsecond)
