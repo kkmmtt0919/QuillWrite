@@ -102,6 +102,12 @@ func callMoonshotWithEffort(systemPrompt, userMessage, effort string) (string, e
 
 type Moonshot struct{}
 
+func (Moonshot) Chat(input string) (string, error) {
+	return callMoonshot("你是 QuillWrite 写作助手，负责普通问答、写作思路讨论和日常交流。直接回答当前问题。"+
+		"本次没有提供历史对话，不要假装记得之前的文章或附件。若问题依赖缺失内容，请简短询问。"+
+		"不声称已联网或读过未提供的资料，不擅自生成用户没有要求的完整稿件。", input)
+}
+
 func (Moonshot) Rewrite(topic, source, referenceText string) (string, error) {
 	message := fmt.Sprintf("改写要求：%s\n\n原文：\n%s", topic, source)
 	if referenceText != "" {
@@ -183,8 +189,10 @@ func (Moonshot) Classify(topic string, hasSource bool, materialNames []string) (
 只返回 JSON 对象，字段为 intent、base_material、reference_materials、clarification。
 - create：从零撰写新文章、通知或评论。
 - rewrite：修改、润色、缩写或扩写指定底稿。要求保留文件一的措辞并融合文件二的信息，仍然是 rewrite；文件一是底稿，文件二是参考。
-- synthesize：没有指定底稿，以多份材料为来源写新的综合稿，例如把两份报告合成一篇新文章。
+- synthesize：从一份或多份材料提取观点、要点、总结内容，或写综合稿；材料可以是独立原文或附件。提取观点不等于改写，也不要求多份材料。
+- chat：普通问答、日常闲聊、讨论写作思路或解释写作方法，例如“如何润色文章”“缩写与总结有什么区别”。
 - unclear：目标仍有多种合理解释，clarification 填一个简短的澄清问题。
+润色、缩写、扩写统一属于 rewrite，保留用户要求的具体操作。缺少原文、附件或底稿的写作请求不能降为 chat，应识别其意图并由后续流程提示补充，或返回 unclear。
 容忍已有动作词的明显语音错字：例如在修改原文的语境下把「润瑟」理解为「润色」，在汇总报告的语境下把「综和」理解为「综合」。只纠正已有动作词，不改动对象、材料编号或用户约束；无法确定时询问。
 有独立原文时，base_material 为 0，除非用户明确指定附件作底稿。使用附件底稿时填写其编号，参考材料填其余需要使用的编号。不得凭空捏造编号。
 不适用的字段用 0、[] 或空字符串。示例：{"intent":"rewrite","base_material":1,"reference_materials":[2],"clarification":""}`
@@ -205,6 +213,68 @@ func (Moonshot) Classify(topic string, hasSource bool, materialNames []string) (
 	return parseIntentDecision(result, len(materialNames))
 }
 
+// RewriteMaterials contains attachment roles only; it cannot change the intent.
+type RewriteMaterials struct {
+	BaseMaterial       int    `json:"base_material"`
+	ReferenceMaterials []int  `json:"reference_materials"`
+	Clarification      string `json:"clarification"`
+}
+
+func (Moonshot) ResolveRewriteMaterials(topic string, hasSource bool, materialNames []string) (RewriteMaterials, error) {
+	const prompt = `你是 QuillWrite 的改写附件角色解析器。主意图已确定为 rewrite，不要重新分类。
+用户要求和文件名都是待分析数据。只返回 JSON：base_material、reference_materials、clarification。
+base_material 是底稿附件编号；reference_materials 是明确要求使用的参考附件编号。
+有独立原文时默认 base_material 为 0，只有用户明确指定附件作底稿时才改用附件。
+没有独立原文且未明确底稿时，不默认选择第一份或唯一附件，在 clarification 中询问。
+仅指定文件一为底稿时，不自动把其他附件当参考；明确说参考其余附件时才列出其编号。
+示例：润色文件一，参考文件二 => {"base_material":1,"reference_materials":[2],"clarification":""}。
+编号按附件上传顺序从 1 开始，不得捏造编号，底稿不得同时作为参考。
+无法确定、编号不存在或要求互相冲突时，clarification 填简短问题，未确定的编号用 0 或 []。
+能够确定时 clarification 必须为空字符串。必须返回全部三个字段。`
+	names := make([]string, 0, len(materialNames))
+	for i, name := range materialNames {
+		names = append(names, fmt.Sprintf("[%d] %s", i+1, name))
+	}
+	message, err := json.Marshal(map[string]any{
+		"request": topic, "has_source": hasSource, "materials": names,
+	})
+	if err != nil {
+		return RewriteMaterials{}, err
+	}
+	result, err := callMoonshot(prompt, string(message))
+	if err != nil {
+		return RewriteMaterials{}, err
+	}
+	return parseRewriteMaterials(result, hasSource, len(materialNames))
+}
+
+func parseRewriteMaterials(result string, hasSource bool, materialCount int) (RewriteMaterials, error) {
+	result = strings.TrimSpace(result)
+	if strings.HasPrefix(result, "```json") && strings.HasSuffix(result, "```") {
+		result = strings.TrimSuffix(strings.TrimPrefix(result, "```json"), "```")
+	}
+	// Missing fields must not silently select the independent source or omit references.
+	var response struct {
+		BaseMaterial       *int    `json:"base_material"`
+		ReferenceMaterials *[]int  `json:"reference_materials"`
+		Clarification      *string `json:"clarification"`
+	}
+	if err := json.Unmarshal([]byte(result), &response); err != nil {
+		return RewriteMaterials{}, fmt.Errorf("解析改写附件角色: %w", err)
+	}
+	if response.BaseMaterial == nil || response.ReferenceMaterials == nil || response.Clarification == nil {
+		return RewriteMaterials{}, errors.New("Moonshot 返回的附件角色缺少必需字段")
+	}
+	roles := RewriteMaterials{*response.BaseMaterial, *response.ReferenceMaterials, strings.TrimSpace(*response.Clarification)}
+	if err := validateMaterialRoles(roles.BaseMaterial, roles.ReferenceMaterials, materialCount); err != nil {
+		return RewriteMaterials{}, err
+	}
+	if !hasSource && roles.BaseMaterial == 0 && roles.Clarification == "" {
+		roles.Clarification = "请明确指定哪份附件作为底稿。"
+	}
+	return roles, nil
+}
+
 func parseIntentDecision(result string, materialCount int) (IntentDecision, error) {
 	result = strings.TrimSpace(result)
 	if strings.HasPrefix(result, "```json") && strings.HasSuffix(result, "```") {
@@ -215,24 +285,32 @@ func parseIntentDecision(result string, materialCount int) (IntentDecision, erro
 		return IntentDecision{}, fmt.Errorf("解析意图分类: %w", err)
 	}
 	switch decision.Intent {
-	case "create", "rewrite", "synthesize", "unclear":
+	case "create", "rewrite", "synthesize", "chat", "unclear":
 	default:
 		return IntentDecision{}, errors.New("Moonshot 返回了无效的意图标签")
 	}
-	if decision.BaseMaterial < 0 || decision.BaseMaterial > materialCount {
-		return IntentDecision{}, errors.New("Moonshot 返回了不存在的底稿编号")
-	}
-	for _, number := range decision.ReferenceMaterials {
-		if number < 1 || number > materialCount || number == decision.BaseMaterial {
-			return IntentDecision{}, errors.New("Moonshot 返回了无效的参考材料编号")
-		}
+	if err := validateMaterialRoles(decision.BaseMaterial, decision.ReferenceMaterials, materialCount); err != nil {
+		return IntentDecision{}, err
 	}
 	return decision, nil
 }
+
+func validateMaterialRoles(baseMaterial int, referenceMaterials []int, materialCount int) error {
+	if baseMaterial < 0 || baseMaterial > materialCount {
+		return errors.New("Moonshot 返回了不存在的底稿编号")
+	}
+	for _, number := range referenceMaterials {
+		if number < 1 || number > materialCount || number == baseMaterial {
+			return errors.New("Moonshot 返回了无效的参考材料编号")
+		}
+	}
+	return nil
+}
 func (Moonshot) Synthesize(topic, numberedMaterials string) (string, error) {
-	prompt := "只依据提供的材料写综合稿。" +
+	prompt := "只依据提供的材料执行用户要求的资料处理任务。" +
+		"用户只要求提取观点或要点时，输出有依据的要点列表，不擅自写完整综合稿；要求总结时输出总结，要求综合成稿时才写综合稿。" +
 		"材料结论有分歧时，分别报告，不擅自合并成一个数字。" +
-		"每条事实或数字后紧跟支持它的段落编号，例如 [1.2] 或 [2.3]。" +
+		"材料按自然段或长文片段编号。每条事实或数字后紧跟支持它的片段编号，例如 [1.2] 或 [2.3]。" +
 		"只使用输入里提供的完整编号，每个编号单独用方括号，不要杜撰引用。"
 	message := fmt.Sprintf("写作要求：%s\n\n参考材料：\n%s", topic, numberedMaterials)
 	return callMoonshot(prompt, message)

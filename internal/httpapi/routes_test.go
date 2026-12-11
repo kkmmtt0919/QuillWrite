@@ -23,7 +23,7 @@ func TestVoiceClassificationKeepsOriginalInput(t *testing.T) {
 		topic, classification, intent string
 	}{
 		{"帮我润瑟一下这篇文章", "", "rewrite"},
-		{"综和这些资料", "综合这些资料", "synthesize"},
+		{"综和这些资料", "", "synthesize"},
 		{"帮我修改小说里叫润瑟的人物", "帮我修改小说里叫润瑟的人物", "unclear"},
 	} {
 		t.Run(tc.topic, func(t *testing.T) {
@@ -37,6 +37,9 @@ func TestVoiceClassificationKeepsOriginalInput(t *testing.T) {
 				}
 				requests <- string(body)
 				content := "测试正文 [1.1]"
+				if strings.Contains(string(body), "改写附件角色解析器") {
+					content = `{"base_material":0,"reference_materials":[],"clarification":""}`
+				}
 				if strings.Contains(string(body), "意图分类器") {
 					content = `{"intent":"` + tc.intent + `","base_material":0,"reference_materials":[],"clarification":"请明确修改目标"}`
 				}
@@ -103,11 +106,18 @@ func TestVoiceClassificationKeepsOriginalInput(t *testing.T) {
 					if classification.Request != tc.classification || classification.Materials[0] != "[1] 综和与润瑟.txt" {
 						t.Fatalf("classification copy: %s", message)
 					}
+				} else if strings.Contains(request.Messages[0].Content, "改写附件角色解析器") {
+					if !strings.Contains(message, tc.topic) {
+						t.Fatalf("role parsing lost original topic: %s", message)
+					}
 				} else if !strings.Contains(message, tc.topic) {
 					t.Fatalf("generation lost original topic: %s", message)
 				}
 			}
 			wantCalls := 1
+			if tc.intent == "rewrite" {
+				wantCalls = 2 // Role parsing plus generation; main intent still uses rules.
+			}
 			if tc.classification != "" && tc.intent != "unclear" {
 				wantCalls = 2
 			}

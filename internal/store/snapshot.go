@@ -8,8 +8,10 @@ import (
 )
 
 type RunSnapshot struct {
-	Runs   map[string]writing.Run `json:"runs"`
-	NextID int                    `json:"next_id"`
+	Runs               map[string]writing.Run          `json:"runs"`
+	NextID             int                             `json:"next_id"`
+	Conversations      map[string]writing.Conversation `json:"conversations,omitempty"`
+	NextConversationID int                             `json:"next_conversation_id,omitempty"`
 }
 
 func SaveSnapshot(snapshot RunSnapshot) error {

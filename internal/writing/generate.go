@@ -64,9 +64,19 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 			result = synthesized
 			warnings = citationWarnings(result, evidence)
 		}
+	} else if intent == "chat" {
+		started := time.Now()
+		answer, err := moonshot.Chat(topic)
+		LogModelStage(taskID, "普通问答", started, err)
+		if err != nil {
+			status = "failed"
+			result = "回复失败，请稍后重试。"
+		} else {
+			result = answer
+		}
 	} else {
-		time.Sleep(5 * time.Second)
-		result = "这是模拟稿件：关于 " + topic + " 的一篇文章。"
+		status = "failed"
+		result = "不支持的任务类型，请重新提交。"
 	}
 
 	run.Status = status

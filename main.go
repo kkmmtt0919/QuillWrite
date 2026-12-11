@@ -21,6 +21,8 @@ func main() {
 		"3": {ID: "3", Status: "failed", Result: "error", Topic: "topic3"},
 	}
 	nextID := 4
+	conversations := map[string]writing.Conversation{}
+	nextConversationID := 1
 	snapshot, err := store.LoadSnapshot()
 	switch {
 	case os.IsNotExist(err):
@@ -48,14 +50,19 @@ func main() {
 			changed = true
 		}
 
+		if store.PrepareConversations(&snapshot) {
+			changed = true
+		}
+		conversations = snapshot.Conversations
+		nextConversationID = snapshot.NextConversationID
 		if changed {
-			if err := store.SaveSnapshot(store.RunSnapshot{Runs: runs, NextID: nextID}); err != nil {
+			if err := store.SaveSnapshot(snapshot); err != nil {
 				log.Printf("保存中断状态失败: %v", err)
 			}
 		}
 	}
-	handler := httpapi.NewHandler(runs, nextID, moonshot, func(runs map[string]writing.Run, nextID int) error {
-		return store.SaveSnapshot(store.RunSnapshot{Runs: runs, NextID: nextID})
+	handler := httpapi.NewConversationHandler(runs, nextID, conversations, nextConversationID, moonshot, func(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int) error {
+		return store.SaveSnapshot(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
 	})
 
 	const addr = "127.0.0.1:8091"

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,9 +17,143 @@ import (
 )
 
 func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot, save func(map[string]writing.Run, int) error) http.Handler {
+	return NewConversationHandler(runs, nextID, map[string]writing.Conversation{}, 1, moonshot, func(r map[string]writing.Run, n int, _ map[string]writing.Conversation, _ int) error {
+		return save(r, n)
+	})
+}
+
+func NewConversationHandler(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int, moonshot model.Moonshot, saveAll func(map[string]writing.Run, int, map[string]writing.Conversation, int) error) http.Handler {
 
 	var mu sync.Mutex
 	mux := http.NewServeMux()
+	save := func(r map[string]writing.Run, n int) error { return saveAll(r, n, conversations, nextConversationID) }
+	appendMessage := func(id, role, content, kind, runID string, version int) string {
+		conversation := conversations[id]
+		messageID := fmt.Sprintf("%s-m%d", id, len(conversation.Messages)+1)
+		// Copy before appending so a failed save can restore the previous snapshot.
+		conversation.Messages = append(append([]writing.Message(nil), conversation.Messages...), writing.Message{ID: messageID, Role: role, Content: content, Kind: kind, RunID: runID, OutlineVersion: version})
+		conversation.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		conversations[id] = conversation
+		return messageID
+	}
+	finishReply := func(conversationID, messageID string, run writing.Run) {
+		if conversationID == "" {
+			return
+		}
+		conversation := conversations[conversationID]
+		for i := range conversation.Messages {
+			if conversation.Messages[i].ID != messageID {
+				continue
+			}
+			message := &conversation.Messages[i]
+			message.RunID = run.ID
+			message.Content = run.Result
+			message.Kind = "reply"
+			if run.Status == "running" {
+				message.Kind = "pending"
+			}
+			if run.Status == "failed" {
+				message.Kind = "error"
+			}
+			if run.Status == "awaiting_outline_approval" {
+				message.Kind = "outline"
+				message.Content = run.Outline
+				message.OutlineVersion = run.OutlineVersion
+			}
+		}
+		conversation.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		conversations[conversationID] = conversation
+	}
+	conversationBusy := func(id string) bool {
+		for _, message := range conversations[id].Messages {
+			if message.Kind == "pending" {
+				return true
+			}
+		}
+		return false
+	}
+	beginAction := func(run writing.Run, content string) (writing.Run, error) {
+		if run.ConversationID == "" {
+			return run, nil
+		}
+		if conversationBusy(run.ConversationID) {
+			return run, fmt.Errorf("当前对话仍在处理上一条消息，请稍后操作。")
+		}
+		before := conversations[run.ConversationID]
+		appendMessage(run.ConversationID, "user", content, "action", run.ID, run.OutlineVersion)
+		updated := run
+		updated.ReplyMessageID = appendMessage(run.ConversationID, "assistant", "正在处理…", "pending", run.ID, 0)
+		runs[run.ID] = updated
+		if err := save(runs, nextID); err != nil {
+			conversations[run.ConversationID] = before
+			runs[run.ID] = run
+			return run, fmt.Errorf("消息保存失败，请重试。")
+		}
+		return updated, nil
+	}
+	failAction := func(run writing.Run, message string) {
+		if run.ConversationID == "" {
+			return
+		}
+		failed := run
+		failed.Status = "failed"
+		failed.Result = message
+		finishReply(run.ConversationID, run.ReplyMessageID, failed)
+		if err := save(runs, nextID); err != nil {
+			log.Printf("保存操作失败状态: %v", err)
+		}
+	}
+	mux.HandleFunc("GET /api/conversations", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		list := make([]writing.Conversation, 0, len(conversations))
+		for _, conversation := range conversations {
+			conversation.Messages = nil
+			list = append(list, conversation)
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].UpdatedAt == list[j].UpdatedAt {
+				return list[i].ID > list[j].ID
+			}
+			return list[i].UpdatedAt > list[j].UpdatedAt
+		})
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(list)
+	})
+	mux.HandleFunc("POST /api/conversations", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		id := fmt.Sprintf("c%d", nextConversationID)
+		nextConversationID++
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		conversations[id] = writing.Conversation{ID: id, Title: "新对话", CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{}}
+		if err := save(runs, nextID); err != nil {
+			delete(conversations, id)
+			nextConversationID--
+			http.Error(w, "对话保存失败，请重试。", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(conversations[id])
+	})
+	mux.HandleFunc("GET /api/conversations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		conversation, ok := conversations[r.PathValue("id")]
+		if !ok {
+			http.Error(w, "对话不存在", 404)
+			return
+		}
+		tasks := map[string]writing.Run{}
+		for _, message := range conversation.Messages {
+			if run, ok := runs[message.RunID]; ok && run.ConversationID == conversation.ID {
+				tasks[run.ID] = run
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"conversation": conversation, "runs": tasks})
+	})
 
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "index.html")
@@ -49,40 +184,122 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 			http.Error(w, "Invalid request body", http.StatusBadRequest)
 			return
 		}
+		if err := writing.ValidateMaterialSize(input.Source, input.Materials); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		if strings.TrimSpace(input.Topic) == "" {
+			http.Error(w, "请输入问题或写作要求。", 422)
+			return
+		}
+		replyID := ""
+		userMessageID := ""
+		if input.ConversationID != "" {
+			mu.Lock()
+			before, ok := conversations[input.ConversationID]
+			if !ok {
+				mu.Unlock()
+				http.Error(w, "对话不存在", 404)
+				return
+			}
+			if conversationBusy(input.ConversationID) {
+				mu.Unlock()
+				http.Error(w, "当前对话仍在处理上一条消息，请稍后发送。", 409)
+				return
+			}
+			userMessageID = appendMessage(input.ConversationID, "user", input.Topic, "", "", 0)
+			replyID = appendMessage(input.ConversationID, "assistant", "正在识别要求并准备任务…", "pending", "", 0)
+			conversation := conversations[input.ConversationID]
+			if len(before.Messages) == 0 {
+				title := []rune(strings.TrimSpace(input.Topic))
+				if len(title) > 24 {
+					title = title[:24]
+				}
+				conversation.Title = string(title)
+				conversations[input.ConversationID] = conversation
+			}
+			if err := save(runs, nextID); err != nil {
+				conversations[input.ConversationID] = before
+				mu.Unlock()
+				http.Error(w, "消息保存失败，请重试。", 500)
+				return
+			}
+			mu.Unlock()
+		}
+		reject := func(message string, status int) {
+			if replyID != "" {
+				mu.Lock()
+				conversation := conversations[input.ConversationID]
+				for i := range conversation.Messages {
+					if conversation.Messages[i].ID == replyID {
+						conversation.Messages[i].Content = message
+						conversation.Messages[i].Kind = "error"
+						if status == 422 {
+							conversation.Messages[i].Kind = "clarification"
+						}
+					}
+				}
+				conversations[input.ConversationID] = conversation
+				if err := save(runs, nextID); err != nil {
+					log.Printf("保存回复失败: %v", err)
+				}
+				mu.Unlock()
+			}
+			http.Error(w, message, status)
+		}
 
 		if strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
 			switch strings.Trim(input.Topic, " \t\r\n。！？!?，,。") {
 			case "整理一下", "帮我整理一下", "整理", "帮我整理":
-				http.Error(w, "请贴上要润色的原文，或上传要综合的材料。", http.StatusUnprocessableEntity)
+				reject("请贴上要润色的原文，或上传要综合的材料。", http.StatusUnprocessableEntity)
 				return
 			}
 		}
 		var decision model.IntentDecision
+		hasSource := strings.TrimSpace(input.Source) != ""
+		names := make([]string, 0, len(input.Materials))
+		for _, material := range input.Materials {
+			names = append(names, material.Name)
+		}
+		rolesResolved := false
 		classificationStarted := time.Now()
 		classificationSource := "规则"
 		intent, err := intentrules.Resolve(input.Topic, func(classificationInput string) (string, error) {
 			classificationSource = "Kimi"
 			var classifyErr error
-			names := make([]string, 0, len(input.Materials))
-			for _, material := range input.Materials {
-				names = append(names, material.Name)
-			}
-			decision, classifyErr = moonshot.Classify(classificationInput, strings.TrimSpace(input.Source) != "", names)
+			decision, classifyErr = moonshot.Classify(classificationInput, hasSource, names)
+			rolesResolved = classifyErr == nil
 			return decision.Intent, classifyErr
 		})
 		classificationElapsed := time.Since(classificationStarted).Round(time.Microsecond)
 		if err != nil {
 			log.Printf("提交失败 | 意图识别 | 来源=%s | 耗时=%s | %v", classificationSource, classificationElapsed, err)
-			http.Error(w, "意图识别服务暂时不可用", http.StatusBadGateway)
+			reject("意图识别服务暂时不可用", http.StatusBadGateway)
 			return
 		}
 		if intent == "unclear" {
 			log.Printf("提交待澄清 | 意图识别 | 来源=%s | 耗时=%s", classificationSource, classificationElapsed)
 			question := strings.TrimSpace(decision.Clarification)
 			if question == "" {
-				question = "你想写一篇新文章、润色原文，还是综合几份资料？"
+				question = "你想新写、改写、提取或综合材料，还是进行普通问答？"
 			}
-			http.Error(w, question, http.StatusUnprocessableEntity)
+			reject(question, http.StatusUnprocessableEntity)
+			return
+		}
+		if intent == "rewrite" && len(input.Materials) > 0 && !rolesResolved {
+			started := time.Now()
+			roles, rolesErr := moonshot.ResolveRewriteMaterials(input.Topic, hasSource, names)
+			writing.LogModelStage("提交", "解析改写附件角色", started, rolesErr)
+			if rolesErr != nil {
+				reject("附件角色识别服务暂时不可用", http.StatusBadGateway)
+				return
+			}
+			decision.BaseMaterial = roles.BaseMaterial
+			decision.ReferenceMaterials = roles.ReferenceMaterials
+			decision.Clarification = roles.Clarification
+		}
+		if intent == "rewrite" && strings.TrimSpace(decision.Clarification) != "" {
+			reject(decision.Clarification, http.StatusUnprocessableEntity)
 			return
 		}
 		var references strings.Builder
@@ -96,15 +313,20 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 			}
 		}
 		if intent == "rewrite" && strings.TrimSpace(input.Source) == "" {
-			http.Error(w, "请提供原文内容，或明确指定哪份附件作为底稿。", http.StatusUnprocessableEntity)
+			reject("请提供原文内容，或明确指定哪份附件作为底稿。", http.StatusUnprocessableEntity)
 			return
 		}
 		var evidence []writing.EvidenceParagraph
 		if intent == "synthesize" {
-			evidence = writing.CollectEvidence(input.Materials)
+			materials := append([]writing.Material(nil), input.Materials...)
+			if hasSource {
+				// Append the independent source so uploaded file numbers stay unchanged.
+				materials = append(materials, writing.Material{Name: "独立原文", Text: input.Source})
+			}
+			evidence = writing.CollectEvidence(materials)
 		}
 		if intent == "synthesize" && len(evidence) == 0 {
-			http.Error(w, "请上传要综合的材料。", http.StatusUnprocessableEntity)
+			reject("请粘贴要提取观点或综合的原文，或上传材料。", http.StatusUnprocessableEntity)
 			return
 		}
 
@@ -113,20 +335,48 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 		id := strconv.Itoa(nextID)
 		nextID++
 		run := writing.Run{
-			ID:        id,
-			Status:    "running",
-			Result:    "",
-			Topic:     input.Topic,
-			Intent:    intent,
-			Source:    input.Source,
-			Materials: input.Materials,
-			Evidence:  evidence,
+			ID:             id,
+			ConversationID: input.ConversationID,
+			ReplyMessageID: replyID,
+			Status:         "running",
+			Result:         "",
+			Topic:          input.Topic,
+			Intent:         intent,
+			Source:         input.Source,
+			Materials:      input.Materials,
+			Evidence:       evidence,
 		}
 
 		if intent == "create" {
 			run.Genre, run.TargetWords, run.WritingMode = intentrules.CreateOptions(input.Topic)
 		}
 		runs[id] = run
+		if input.ConversationID != "" {
+			conversation := conversations[input.ConversationID]
+			for i := range conversation.Messages {
+				if conversation.Messages[i].ID == userMessageID {
+					conversation.Messages[i].RunID = id
+				}
+			}
+			conversations[input.ConversationID] = conversation
+		}
+		finishReply(run.ConversationID, replyID, run)
+		if replyID != "" {
+			if err := save(runs, nextID); err != nil {
+				delete(runs, id)
+				nextID--
+				conversation := conversations[input.ConversationID]
+				for i := range conversation.Messages {
+					if conversation.Messages[i].ID == userMessageID || conversation.Messages[i].ID == replyID {
+						conversation.Messages[i].RunID = ""
+					}
+				}
+				conversations[input.ConversationID] = conversation
+				mu.Unlock()
+				reject("任务保存失败，请重试。", 500)
+				return
+			}
+		}
 		mu.Unlock()
 		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
 
@@ -134,6 +384,7 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 			generated := writing.GenerateInitial(task, referenceText, moonshot)
 			mu.Lock()
 			runs[task.ID] = generated
+			finishReply(task.ConversationID, task.ReplyMessageID, generated)
 			if err := save(runs, nextID); err != nil {
 				log.Printf("保存任务失败: %v", err)
 			}
@@ -158,19 +409,30 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 		}
 		mu.Lock()
 		run, found := runs[id]
-		mu.Unlock()
 		if !found {
+			mu.Unlock()
 			http.Error(w, "找不到任务", http.StatusNotFound)
 			return
 		}
 		if run.Status != "awaiting_outline_approval" || run.OutlineVersion != *input.Version {
+			mu.Unlock()
 			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
+			return
+		}
+		var actionErr error
+		run, actionErr = beginAction(run, input.Feedback)
+		mu.Unlock()
+		if actionErr != nil {
+			http.Error(w, actionErr.Error(), 409)
 			return
 		}
 		started := time.Now()
 		revision, err := moonshot.ReviseOutline(run.Topic, run.Outline, input.Feedback, run.Genre, run.TargetWords)
 		writing.LogModelStage(id, "生成修订提纲", started, err)
 		if err != nil {
+			mu.Lock()
+			failAction(run, "提纲修订失败，当前版本仍可使用。")
+			mu.Unlock()
 			http.Error(w, "提纲修订失败，当前版本仍可使用。", http.StatusBadGateway)
 			return
 		}
@@ -178,10 +440,12 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 		defer mu.Unlock()
 		current := runs[id]
 		if current.Status != "awaiting_outline_approval" || current.OutlineVersion != *input.Version {
+			failAction(run, "提纲状态或版本已变更，请刷新页面。")
 			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
 			return
 		}
 		if strings.Join(strings.Fields(revision.Outline), " ") == strings.Join(strings.Fields(current.Outline), " ") {
+			failAction(run, "提纲没有实质改动，请补充具体修改意见。")
 			http.Error(w, "提纲没有实质改动，请补充具体修改意见。", http.StatusUnprocessableEntity)
 			return
 		}
@@ -196,8 +460,10 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 		updated.OutlineChanges = revision.Changes
 		updated.OutlineVersion++
 		runs[id] = updated
+		finishReply(updated.ConversationID, updated.ReplyMessageID, updated)
 		if err := save(runs, nextID); err != nil {
 			runs[id] = current
+			failAction(run, "保存修订失败，当前版本仍可使用。")
 			log.Printf("保存提纲修订失败: %v", err)
 			http.Error(w, "保存修订失败，请重试。", http.StatusInternalServerError)
 			return
@@ -230,12 +496,20 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 		}
 
 		approved := run
+		var actionErr error
+		approved, actionErr = beginAction(run, fmt.Sprintf("确认提纲 V%d，生成正文", run.OutlineVersion))
+		if actionErr != nil {
+			mu.Unlock()
+			http.Error(w, actionErr.Error(), 409)
+			return
+		}
 		approved.Status = "running"
 		approved.Result = ""
 		runs[id] = approved
 
 		if err := save(runs, nextID); err != nil {
 			runs[id] = run
+			failAction(approved, "无法保存正文生成状态，请重试。")
 			mu.Unlock()
 			log.Printf("保存正文生成状态失败: %v", err)
 			http.Error(w, "无法保存正文生成状态，请重试。", http.StatusInternalServerError)
@@ -246,6 +520,7 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 			generated := writing.GenerateDraft(task, moonshot)
 			mu.Lock()
 			runs[task.ID] = generated
+			finishReply(task.ConversationID, task.ReplyMessageID, generated)
 			if err := save(runs, nextID); err != nil {
 				log.Printf("保存任务失败: %v", err)
 			}

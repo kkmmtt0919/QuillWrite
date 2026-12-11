@@ -60,6 +60,7 @@ func TestResolveVoiceActions(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
 		{"帮我润瑟一下这篇文章", "rewrite"},
 		{"请综和两份报告", "synthesize"},
+		{"综和这些资料", "synthesize"},
 		{"综和两份报告写一篇报告", "synthesize"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
@@ -79,7 +80,7 @@ func TestResolveVoiceFallback(t *testing.T) {
 	modelErr := errors.New("classification unavailable")
 	for _, tc := range []struct{ input, copy string }{
 		{"帮我修改小说里叫润瑟的人物", "帮我修改小说里叫润瑟的人物"},
-		{"综和这些资料", "综合这些资料"},
+		{"帮我处理这些资料", "帮我处理这些资料"},
 		{"润瑟", "润瑟"},
 		{"不要润瑟这篇文章", "不要润瑟这篇文章"},
 		{"“帮我润瑟一下这篇文章”", "“帮我润瑟一下这篇文章”"},

@@ -12,12 +12,29 @@ func matchesAny(input string, phrases ...string) bool {
 }
 
 func detectIntent(input string) string {
+	request := strings.Trim(strings.TrimSpace(input), "。！!？?")
+	switch request {
+	case "你好", "你好啊", "您好", "嗨", "谢谢", "谢谢你", "早上好", "晚上好", "再见":
+		return "chat"
+	}
+	// Questions about an operation are not necessarily requests to perform it.
+	for _, prefix := range []string{"怎么", "如何", "怎样", "为什么", "什么是", "请问", "请解释", "解释一下"} {
+		if strings.HasPrefix(request, prefix) {
+			return "unclear"
+		}
+	}
+	if matchesAny(request, "是什么意思", "是什么", "有什么区别") {
+		return "unclear"
+	}
 	hasEditTarget := matchesAny(input, "这段", "这篇", "原文", "这句", "稿子", "措辞", "段落", "标题", "文案")
 	rewrite := matchesAny(input, "润色", "改写", "重写", "缩写", "扩写", "改得更") ||
 		(hasEditTarget && matchesAny(input, "修改", "换成", "调整", "替换", "删去", "去掉", "加入", "缩短", "精简", "展开", "扩充", "补充")) ||
 		(matchesAny(input, "整理") && matchesAny(input, "措辞"))
 	synthesize := matchesAny(input, "综合", "整理", "总结", "融合", "汇总", "整合", "归纳") &&
 		matchesAny(input, "两份", "三份", "多份", "几份", "这两篇", "这几篇", "多篇", "多篇报告", "参考资料", "上传的材料", "提供的材料", "两篇", "两组", "两个材料", "两个文件", "文件二")
+	synthesize = synthesize ||
+		(matchesAny(input, "提取", "提炼", "归纳") && matchesAny(input, "观点", "要点", "重点", "核心信息")) ||
+		(matchesAny(input, "总结", "归纳", "综合") && matchesAny(input, "这篇", "这段", "原文", "材料", "报告", "文档", "文件", "文章", "资料"))
 	create := matchesAny(input, "写一篇", "写一份", "写稿", "撰写", "写评论", "基于热搜写", "根据热搜写") ||
 		(!rewrite && matchesAny(input, "写", "生成") && matchesAny(input, "文案", "新闻稿", "散文"))
 

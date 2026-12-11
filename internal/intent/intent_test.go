@@ -77,3 +77,44 @@ func mockModelIntent(input string) (string, error) {
 	}
 	return "unclear", nil
 }
+
+func TestFourIntentRouting(t *testing.T) {
+	for _, tc := range []struct {
+		input, want string
+		fallback    bool
+	}{
+		{"你好", "chat", false},
+		{"  谢谢你！ ", "chat", false},
+		{"如何润色这篇文章", "chat", true},
+		{"缩写和总结有什么区别", "chat", true},
+		{"怎么提取文章的观点", "chat", true},
+		{"润色这段原文", "rewrite", false},
+		{"缩写这段原文", "rewrite", false},
+		{"扩写这段原文", "rewrite", false},
+		{"提取这篇文章的核心观点", "synthesize", false},
+		{"提炼文件一的要点", "synthesize", false},
+		{"总结这段原文", "synthesize", false},
+		{"归纳上传材料的重点", "synthesize", false},
+		{"综合两份报告", "synthesize", false},
+		{"润色原文，再提取观点", "unclear", true},
+		{"帮我处理一下", "unclear", true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			calls := 0
+			got, err := Resolve(tc.input, func(input string) (string, error) {
+				calls++
+				if input != tc.input {
+					t.Errorf("changed input: %q", input)
+				}
+				return tc.want, nil
+			})
+			wantCalls := 0
+			if tc.fallback {
+				wantCalls = 1
+			}
+			if err != nil || got != tc.want || calls != wantCalls {
+				t.Fatalf("got=%s err=%v calls=%d", got, err, calls)
+			}
+		})
+	}
+}

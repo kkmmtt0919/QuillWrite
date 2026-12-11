@@ -1,0 +1,81 @@
+package store
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"writing-workbench/internal/writing"
+)
+
+// PrepareConversations upgrades legacy task-only snapshots and resolves pending
+// message placeholders left by a restart. Existing task IDs/content are retained.
+func PrepareConversations(snapshot *RunSnapshot) bool {
+	changed := false
+	if snapshot.Conversations == nil {
+		snapshot.Conversations = map[string]writing.Conversation{}
+		changed = true
+	}
+	if snapshot.NextConversationID < 1 {
+		snapshot.NextConversationID = 1
+		changed = true
+	}
+	ids := make([]string, 0, len(snapshot.Runs))
+	for id := range snapshot.Runs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		run := snapshot.Runs[id]
+		if run.ConversationID != "" || run.Intent == "" {
+			continue
+		}
+		conversationID := fmt.Sprintf("c%d", snapshot.NextConversationID)
+		snapshot.NextConversationID++
+		for {
+			if _, exists := snapshot.Conversations[conversationID]; !exists {
+				break
+			}
+			conversationID = fmt.Sprintf("c%d", snapshot.NextConversationID)
+			snapshot.NextConversationID++
+		}
+		title := []rune(strings.TrimSpace(run.Topic))
+		if len(title) > 24 {
+			title = title[:24]
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		content, kind, version := run.Result, "reply", 0
+		if run.Status == "awaiting_outline_approval" {
+			content, kind, version = run.Outline, "outline", run.OutlineVersion
+		}
+		if run.Status == "failed" {
+			kind = "error"
+		}
+		replyID := conversationID + "-m2"
+		snapshot.Conversations[conversationID] = writing.Conversation{ID: conversationID, Title: string(title), CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{
+			{ID: conversationID + "-m1", Role: "user", Content: run.Topic, RunID: id},
+			{ID: replyID, Role: "assistant", Content: content, Kind: kind, RunID: id, OutlineVersion: version},
+		}}
+		run.ConversationID = conversationID
+		run.ReplyMessageID = replyID
+		snapshot.Runs[id] = run
+		changed = true
+	}
+	for id, conversation := range snapshot.Conversations {
+		for i := range conversation.Messages {
+			message := &conversation.Messages[i]
+			if message.Kind != "pending" {
+				continue
+			}
+			message.Kind = "error"
+			message.Content = "上次处理因服务重启而中断，请重新发送。"
+			if run, ok := snapshot.Runs[message.RunID]; ok && run.Result != "" {
+				message.Content = run.Result
+			}
+			changed = true
+		}
+		snapshot.Conversations[id] = conversation
+	}
+	return changed
+}

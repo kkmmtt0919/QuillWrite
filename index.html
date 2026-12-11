@@ -1,319 +1,368 @@
 <!DOCTYPE html>
-<html lang="en">
-<style>
-    .comparison {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-        gap: 16px;
-        margin-top: 16px;
-    }
-
-    .comparison section {
-        padding: 16px;
-        border: 1px solid #ddd;
-        border-radius: 8px;
-    }
-
-    .comparison p {
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-    }
-
-    #run-materials p:target {
-        background: #fff3bf;
-        outline: 2px solid #d99a00;
-        scroll-margin-top: 16px;
-    }
-</style>
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+    <title>QuillWrite 写作工作台</title>
+    <style>
+        .workspace { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(220px, 0.6fr); gap: 16px; align-items: start; }
+        .stack { display: flex; flex-direction: column; gap: 12px; }
+        .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        main, aside, fieldset { min-width: 0; }
+        textarea { box-sizing: border-box; width: 100%; font: inherit; }
+        .preserve { white-space: pre-wrap; overflow-wrap: anywhere; }
+        #task-topic { overflow-wrap: anywhere; }
+        #conversation-list { max-height: 32vh; overflow-y: auto; }
+        #messages { height: clamp(240px, 45vh, 560px); overflow-y: auto; overflow-anchor: none; scrollbar-gutter: stable; }
+        #messages > fieldset { flex-shrink: 0; }
+        #run-materials p:target { background: #fff3bf; outline: 2px solid #d99a00; scroll-margin-top: 16px; }
+        [hidden] { display: none !important; }
+        @media (max-width: 900px) { .workspace { grid-template-columns: 130px minmax(0, 1fr); } aside { grid-column: 2; } }
+        @media (max-width: 600px) { .workspace { grid-template-columns: minmax(0, 1fr); } aside { grid-column: auto; } }
+    </style>
 </head>
 <body>
-    <textarea id="topic" placeholder="Enter topic here..."></textarea>
-    <textarea id="source" placeholder="需要改写时，把原文粘贴在这里"></textarea>
-    <label for="materials">参考资料（可选择多个 .txt 文件）</label>
-    <input id="materials" type="file" accept=".txt,text/plain" multiple>
-    <button id="submit">Submit</button>
-    <p id="run-intent"></p>
-    <section id="outline-controls" hidden>
-        <label for="outline-feedback">提纲修改意见</label>
-        <textarea id="outline-feedback" placeholder="例如：删掉背景历史，加入 context 取消任务的例子"></textarea>
-        <button id="revise-outline" type="button">按意见修改</button>
-        <button id="approve-outline" type="button">确认这版，生成正文</button>
-    </section>
-    <button id="retry-draft" type="button" hidden>按已确认的提纲重试正文</button>
-    <p id="outline-message" role="status"></p>
-    <details id="outline-history" hidden>
-        <summary id="outline-history-title">查看历史版本提纲</summary>
-        <div id="outline-history-versions"></div>
-    </details>
+    <header><h1>QuillWrite</h1></header>
+    <div class="workspace">
+        <nav class="stack" aria-label="工作台导航">
+            <button id="new-conversation" type="button">新建对话</button>
+            <button type="button" data-page="chat">写作工作台</button>
+            <fieldset class="stack">
+                <legend>本地对话</legend>
+                <div id="conversation-list" class="stack">正在读取对话列表…</div>
+            </fieldset>
+            <button type="button" data-page="hot">热榜（占位）</button>
+            <button type="button" data-page="web">联网写作（占位）</button>
+            <fieldset class="stack">
+                <legend>账号</legend>
+                <button type="button" disabled>头像／登录（占位）</button>
+                <button type="button" disabled>退出（占位）</button>
+                <button type="button" disabled>设置（占位）</button>
+                <button type="button" disabled>帮助（占位）</button>
+            </fieldset>
+        </nav>
 
-    <div class="comparison">
-    <section id="run-source-panel">
-        <h2>原文</h2>
-        <p id="run-source"></p>
-    </section>
-    
-    <section>
-        <h2 id="run-result-title">改写结果</h2>
-        <p id="run-status"></p>
-    </section>
-    <section id="run-materials" hidden></section>
-</div>
-   <script type="module">
-    const submitBtn = document.getElementById('submit');
-    submitBtn.addEventListener('click', async function () {
-        if (submitBtn.disabled) return;
-        const originalLabel = submitBtn.textContent;
-        submitBtn.disabled = true;
-        submitBtn.textContent = '提交中…';
-        let navigating = false;
-        try {
-        const topic = document.getElementById('topic').value;
-        const source = document.getElementById('source').value;
-        const files = Array.from(document.getElementById('materials').files);
-        const materials = await Promise.all(files.map(async file => ({
-            name: file.name,
-            text: await file.text()
-        })));
+        <main>
+            <section id="chat-page" class="stack" aria-label="写作任务">
+                <header><h2 id="task-topic">新对话</h2><p id="task-id"></p></header>
+                <p id="welcome">可以普通问答，也可以新写、改写、提取观点或综合材料。</p>
+                <p id="run-state" role="status" aria-live="polite">准备就绪</p>
+                <p id="request-error" class="preserve" role="alert" hidden></p>
+                <div id="messages" class="stack" aria-label="当前对话的消息"></div>
+                <form id="composer" class="stack">
+                    <fieldset class="stack">
+                        <legend>输入</legend>
+                        <p id="composer-context">在当前对话继续发送。</p><button id="cancel-reply" type="button" hidden>取消提纲修改，继续聊天</button>
+                        <details id="source-entry">
+                            <summary>添加原文</summary>
+                            <label for="source">用于改写或提取观点的原文</label>
+                            <textarea id="source" rows="4" placeholder="粘贴本次需要改写、总结或提取观点的原文；也可以上传附件。"></textarea>
+                        </details>
+                        <label id="topic-label" for="topic">写作要求</label>
+                        <textarea id="topic" rows="4" required placeholder="例如：写一篇200字的小红书文案，或综合上传的材料。"></textarea>
+                        <div id="attachment-entry" class="stack">
+                            <label for="materials">添加附件（可多选 .txt）</label>
+                            <input id="materials" type="file" accept=".txt,text/plain" multiple>
+                            <span id="selected-materials"></span>
+                            <span>测试版：原文与全部附件合计最多1,200个非空白字符，包含标点。</span>
+                        </div>
+                        <div class="actions"><button type="button" disabled>语音（占位）</button><button id="submit" type="submit">发送</button></div>
+                    </fieldset>
+                </form>
+            </section>
 
-        const res = await fetch('/api/runs', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ topic, source, materials })
-        });
+            <section id="hot-page" hidden>
+                <h2>热榜（占位）</h2>
+                <p>尚未接入平台数据，也不会根据这些入口自动获取热点。</p>
+                <fieldset><legend>微博 Top 10</legend>待接入</fieldset>
+                <fieldset><legend>抖音 Top 10</legend>待接入</fieldset>
+                <fieldset><legend>百度 Top 10</legend>待接入</fieldset>
+                <fieldset><legend>X Top 10</legend>待接入</fieldset>
+                <fieldset><legend>YouTube Top 10</legend>待接入</fieldset>
+            </section>
+            <section id="web-page" hidden>
+                <h2>联网写作（占位）</h2>
+                <p>尚未接入搜索与网页读取。</p>
+                <ol><li>搜索与选择资料（待接入）</li><li>展示来源（待接入）</li><li>基于来源生成提纲与正文（待接入）</li></ol>
+            </section>
+        </main>
 
-        if (!res.ok) {
-            alert(await res.text());
-            return;
-        }
+        <aside id="task-sidebar" class="stack" aria-label="本次任务的材料与提纲">
+            <p id="sidebar-empty">引用材料或历史提纲会显示在这里。</p>
+            <fieldset id="materials-panel" hidden><legend>引用材料</legend><div id="run-materials"></div></fieldset>
+            <details id="outline-history" hidden>
+                <summary id="outline-history-title">历史提纲</summary>
+                <p>历史版本只读；确认按钮作用于当前版本。</p>
+                <div id="outline-history-versions"></div>
+            </details>
+        </aside>
+    </div>
 
-        const data = await res.json();
-        window.location.assign(`/?run=${encodeURIComponent(data.id)}`);
-        navigating = true;
-        } catch {
-            alert('提交失败，请重试。');
-        } finally {
-            if (!navigating) {
-                submitBtn.disabled = false;
-                submitBtn.textContent = originalLabel;
-            }
-        }
-    });
+    <script type="module">
+const byId = id => document.getElementById(id);
+const stateEl = byId('run-state');
+const errorEl = byId('request-error');
+const topicEl = byId('topic');
+let conversationID = new URLSearchParams(location.search).get('conversation');
+let current = null;
+let selectedRunID = null;
+let replyTarget = null;
+let posting = false;
+let viewEpoch = 0;
+let timer;
+let failures = 0;
+let renderedMessages = '';
+let renderedSidebar = '';
+let openAtEnd = true;
 
-    const params = new URLSearchParams(window.location.search);
-    const runId = params.get('run');
-
-    if (runId) {
-        const statusEl = document.getElementById('run-status');
-        const intentEl = document.getElementById('run-intent');
-        const approveBtn = document.getElementById('approve-outline');
-        const reviseBtn = document.getElementById('revise-outline');
-        const retryDraftBtn = document.getElementById('retry-draft');
-        const outlineControls = document.getElementById('outline-controls');
-        const feedbackEl = document.getElementById('outline-feedback');
-        const outlineMessage = document.getElementById('outline-message');
-        const outlineHistory = document.getElementById('outline-history');
-        const historyTitle = document.getElementById('outline-history-title');
-        const historyVersions = document.getElementById('outline-history-versions');
-        let outlineVersion = 0;
-        let renderedOutlineVersion = null;
-        let queryFailures = 0;
-
-function retryRunQuery(runId) {
-    const delays = [1000, 2000, 4000];
-    const delay = delays[queryFailures++];
-    if (delay === undefined) {
-        statusEl.textContent = '暂时无法查询任务。网络恢复后请刷新此页。';
-        return;
-    }
-    statusEl.textContent = `连接暂时中断，${delay / 1000} 秒后重新查询…`;
-    setTimeout(() => pollRun(runId), delay);
+function showError(message) { errorEl.textContent = message; errorEl.hidden = false; }
+function isPending() { return current?.conversation.messages.some(message => message.kind === 'pending') ?? false; }
+function syncComposer() {
+    byId('submit').disabled = posting || isPending();
+    byId('new-conversation').disabled = posting;
+	topicEl.disabled = posting;
+	byId('source').disabled = posting;
+	byId('materials').disabled = posting;
+    byId('source-entry').hidden = Boolean(replyTarget);
+    byId('attachment-entry').hidden = Boolean(replyTarget);
+    byId('cancel-reply').hidden = !replyTarget;
+    byId('topic-label').textContent = replyTarget ? `修改任务 ${replyTarget.id} 的提纲 V${replyTarget.version}` : '问题或写作要求';
+    byId('submit').textContent = replyTarget ? '提交提纲修改' : '发送';
+    byId('composer-context').textContent = replyTarget
+        ? '这条意见只修改选中的提纲。取消后可继续普通聊天或提出新要求。'
+        : '在当前对话继续发送。模型只接收本条要求及本次原文、附件，不自动读取聊天历史。';
 }
 
-async function pollRun(runId) {
-    let res;
-    try {
-        res = await fetch(`/api/runs/${encodeURIComponent(runId)}`, {
-            signal: AbortSignal.timeout(8000)
-        });
-    } catch {
-        retryRunQuery(runId);
-        return;
+function taskState(run) {
+    if (run.status === 'awaiting_outline_approval') return `等待确认提纲 V${run.outline_version}`;
+    if (run.status === 'failed') return '处理失败';
+    if (run.status === 'completed') return run.citation_warnings?.length ? `已完成 · 引用待核对：${run.citation_warnings.join('；')}` : '已完成';
+    if (run.intent === 'chat') return '正在回复…';
+    if (run.intent === 'rewrite') return '正在改写…';
+    if (run.intent === 'synthesize') return '正在提取或综合材料…';
+    return run.outline ? `正在按提纲 V${run.outline_version} 生成正文…` : run.writing_mode === 'direct' ? '正在生成正文…' : '正在生成提纲…';
+}
+
+function addButton(parent, text, action) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = text;
+    button.addEventListener('click', action); parent.append(button);
+    return button;
+}
+
+function selectTask(id) { selectedRunID = id; renderSidebar(); }
+function renderSidebar() {
+    const run = current?.runs[selectedRunID];
+    const key = JSON.stringify(run);
+    if (key === renderedSidebar) return;
+    renderedSidebar = key;
+    byId('run-materials').replaceChildren();
+    byId('outline-history-versions').replaceChildren();
+    const materials = Boolean(run?.evidence?.length);
+    const history = Boolean(run?.outline);
+    byId('materials-panel').hidden = !materials;
+    byId('outline-history').hidden = !history;
+    byId('sidebar-empty').hidden = materials || history;
+    if (materials) {
+        for (const part of run.evidence) {
+            const paragraph = document.createElement('p');
+            paragraph.id = `material-${run.id}-${part.id}`;
+            paragraph.className = 'preserve';
+            paragraph.textContent = `[${part.id}] ${part.name}：\n${part.text}`;
+            byId('run-materials').append(paragraph);
+        }
     }
-    if ([502, 503, 504].includes(res.status)) {
-        retryRunQuery(runId);
-        return;
+    if (history) {
+        byId('outline-history-title').textContent = `任务 ${run.id} · 当前提纲 V${run.outline_version}`;
+        const previous = run.outline_history?.length ? run.outline_history : run.previous_outline ? [{version:run.outline_version - 1,text:run.previous_outline}] : [];
+        for (const version of [{version:run.outline_version,text:run.outline},...previous.slice().reverse()]) {
+            const details = document.createElement('details');
+            const summary = document.createElement('summary'); summary.textContent = `提纲 V${version.version}`;
+            const text = document.createElement('p'); text.className = 'preserve'; text.textContent = version.text;
+            details.append(summary,text); byId('outline-history-versions').append(details);
+        }
     }
-    queryFailures = 0;
+}
 
-    try {
-        if (!res.ok) {
-            statusEl.textContent = `查询失败（HTTP ${res.status}）`;
-            return;
-        }
-
-        const run = await res.json();
-        const isSynthesis = run.intent === 'synthesize';
-        document.getElementById('run-materials').hidden =
-            !(isSynthesis && (run.materials?.length ?? 0) > 0);
-
-        const showOriginal = run.intent === 'rewrite' && Boolean(run.source);
-        document.getElementById('run-source-panel').hidden = !showOriginal;
-
-        const isOutlineStage = run.intent === 'create' && (
-            run.status === 'awaiting_outline_approval' ||
-            (run.status === 'running' && !run.outline && run.writing_mode !== 'direct')
-        );
-        document.getElementById('run-result-title').textContent = isOutlineStage
-            ? '文章提纲'
-            : isSynthesis ? '综合结果' : run.intent === 'create' ? '文章正文' : '改写结果';
-        outlineControls.hidden = run.status !== 'awaiting_outline_approval';
-        retryDraftBtn.hidden = run.status !== 'failed' || run.intent !== 'create' || !run.outline;
-        outlineHistory.hidden = run.intent !== 'create' || !run.outline;
-        if (run.intent === 'create') {
-            outlineVersion = run.outline_version ?? 0;
-            if (run.status === 'awaiting_outline_approval') {
-                intentEl.textContent = `等待确认提纲 v${outlineVersion}`;
-            } else if (run.outline) {
-                intentEl.textContent = `提纲 v${outlineVersion} 已确认`;
-            } else {
-                intentEl.textContent = '';
-            }
-            if (run.outline) {
-                historyTitle.textContent = `提纲 v${outlineVersion} · 查看版本`;
-                if (renderedOutlineVersion !== outlineVersion) {
-                    const previous = run.outline_history?.length ? run.outline_history :
-                        (run.previous_outline ? [{ version: outlineVersion - 1, text: run.previous_outline }] : []);
-                    const versions = [{ version: outlineVersion, text: run.outline }, ...previous.slice().reverse()];
-                    historyVersions.replaceChildren();
-                    for (const version of versions) {
-                        const entry = document.createElement('details');
-                        const title = document.createElement('summary');
-                        title.textContent = `提纲 v${version.version}`;
-                        const content = document.createElement('pre');
-                        content.style.whiteSpace = 'pre-wrap';
-                        content.textContent = version.text;
-                        entry.append(title, content);
-                        historyVersions.append(entry);
-                    }
-                    renderedOutlineVersion = outlineVersion;
-                }
-            }
-        }
-        document.getElementById('run-source').textContent =run.source ? `原文：${run.source}` : '';
-        if(run.status==='failed'){
-            statusEl.textContent = `生成失败：${run.result}`;
-            return;
-        }
-        if (run.status === 'running') {
-            statusEl.textContent = run.intent === 'create'
-                ? (isOutlineStage ? '正在生成提纲…' : run.writing_mode === 'direct' ? '正在生成正文…' : '正在按已确认的提纲写正文…')
-                : '生成中…';
-            setTimeout(() => pollRun(runId), 1000);
-        } else if (run.status === 'awaiting_outline_approval') {
-            statusEl.textContent = run.outline;
-            outlineMessage.textContent = run.outline_changes ? `本轮改动：${run.outline_changes}` : '';
-        } else if (run.status === 'completed') {
-            const materials = run.evidence?.length ? run.evidence :
-                (run.materials ?? []).map((material, index) => ({ ...material, id: String(index + 1) }));
-            const materialsEl = document.getElementById('run-materials');
-            materialsEl.replaceChildren();
-            statusEl.textContent = run.result;
-
-            if (run.intent === 'synthesize' && materials.length > 0) {
-                const knownIDs = new Set(materials.map(material => material.id));
-                materials.forEach(material => {
-                    const materialEl = document.createElement('p');
-                    materialEl.id = `material-${material.id}`;
-                    materialEl.textContent = `[${material.id}] ${material.name}：\n${material.text}`;
-                    materialsEl.append(materialEl);
-                });
-
-                statusEl.replaceChildren();
-                for (const part of run.result.split(/(\[\d+(?:\.\d+)*\])/)) {
-                    const match = part.match(/^\[(\d+(?:\.\d+)*)\]$/);
-                    const number = match?.[1];
-
-                    if (knownIDs.has(number)) {
-                        const link = document.createElement('a');
-                        link.href = `#material-${number}`;
-                        link.textContent = part;
-                        statusEl.append(link);
-                    } else {
-                        statusEl.append(part);
-                    }
-                }
-            }
-            if (run.intent=="synthesize") {
-                const warnings = run.citation_warnings ?? [];
-                intentEl.textContent = warnings.length
-                    ? `已识别：综合资料 · 引用待核对（${warnings.join('；')}）`
-                    : '已识别：综合资料';
-            } 
-            if (run.intent=="rewrite") {
-                intentEl.textContent = `已识别：改写内容`;
-            } 
-            // intentEl.textContent = `已识别：${run.intent}`;
+function renderMessages() {
+    const key = JSON.stringify(current);
+    if (key === renderedMessages) return;
+    const messagesEl = byId('messages');
+    renderedMessages = key;
+    const previousScrollTop = messagesEl.scrollTop;
+    const follow = openAtEnd || messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80;
+    openAtEnd = false;
+    messagesEl.replaceChildren();
+    const names = {chat:'普通问答',create:'新写',rewrite:'改写',synthesize:'材料提取与综合'};
+    for (const message of current.conversation.messages) {
+        const fieldset = document.createElement('fieldset');
+        fieldset.dataset.messageId = message.id;
+        const legend = document.createElement('legend');
+        const run = current.runs[message.run_id];
+        legend.textContent = message.role === 'user' ? '你' : run ? `助手 · ${names[run.intent] ?? '处理中'} · 任务 ${run.id}` : '助手';
+        fieldset.append(legend);
+        const content = document.createElement('div'); content.className = 'preserve'; content.dataset.messageContent = '';
+        if (message.role === 'assistant' && message.kind === 'pending') {
+            content.textContent = run ? taskState(run) : message.content;
         } else {
-            statusEl.textContent = `未知状态：${run.status}`;
-
-        }
-
-        } catch {
-            statusEl.textContent = '任务数据读取或显示失败，请刷新重试。';
-        }
-    }
-        async function submitOutlineAction(action, feedback) {
-            if (approveBtn.disabled || reviseBtn.disabled || retryDraftBtn.disabled) return;
-            approveBtn.disabled = true;
-            reviseBtn.disabled = true;
-            retryDraftBtn.disabled = true;
-            outlineMessage.textContent = feedback ? '正在修改提纲…' :
-                action === 'retry-draft' ? '正在重新启动正文生成…' : '正在确认…';
-
-            try {
-                const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/${action}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ outline_version: outlineVersion, feedback })
-                });
-                if (!res.ok) {
-                    outlineMessage.textContent = await res.text();
-                    return;
-                }
-                if (feedback) feedbackEl.value = '';
-                outlineMessage.textContent = '';
-                await pollRun(runId);
-            } catch {
-                outlineMessage.textContent = '请求失败，请重试。';
-            } finally {
-                approveBtn.disabled = false;
-                reviseBtn.disabled = false;
-                retryDraftBtn.disabled = false;
+            const known = new Set((run?.evidence ?? []).map(part => part.id));
+            for (const part of (message.content ?? '').split(/(\[\d+(?:\.\d+)*\])/)) {
+                const number = part.match(/^\[(\d+(?:\.\d+)*)\]$/)?.[1];
+                if (message.role === 'assistant' && known.has(number)) {
+                    const link = document.createElement('a'); link.textContent = part;
+                    link.href = `#material-${run.id}-${number}`;
+                    link.addEventListener('click',()=>selectTask(run.id)); content.append(link);
+                } else content.append(part);
             }
         }
-
-        approveBtn.addEventListener('click', () => submitOutlineAction('approve'));
-        retryDraftBtn.addEventListener('click', () => submitOutlineAction('retry-draft'));
-        reviseBtn.addEventListener('click', () => {
-            const feedback = feedbackEl.value.trim();
-            if (!feedback) {
-                outlineMessage.textContent = '请填写你想修改的地方。';
-                feedbackEl.focus();
-                return;
+        fieldset.append(content);
+		if (message.role === 'user' && !message.kind && run) {
+			if (run.materials?.length) {
+				const files = document.createElement('p');
+				files.textContent = run.materials.map((material,index)=>`文件${index+1}：${material.name}`).join('；');
+				fieldset.append(files);
+			}
+			if (run.source) {
+				const original = document.createElement('details');
+				const summary = document.createElement('summary'); summary.textContent = '查看本次原文';
+				const text = document.createElement('p'); text.className = 'preserve'; text.textContent = run.source;
+				original.append(summary,text); fieldset.append(original);
+			}
+		}
+        if (message.role === 'assistant' && run) {
+            const actions = document.createElement('div'); actions.className = 'actions';
+            if (run.evidence?.length || run.outline) addButton(actions,'查看本任务材料／提纲',()=>selectTask(run.id));
+            if (message.kind === 'outline' && message.outline_version === run.outline_version && run.status === 'awaiting_outline_approval') {
+                addButton(actions,'修改这份提纲',()=>{replyTarget={id:run.id,version:run.outline_version};syncComposer();topicEl.focus();}).disabled = posting || isPending();
+                addButton(actions,'确认这版，生成正文',()=>taskAction(run,'approve')).disabled = posting || isPending();
             }
-            submitOutlineAction('outline-revisions', feedback);
-        });
+            if (message.id === run.reply_message_id) {
+                const status = document.createElement('p'); status.textContent = taskState(run); fieldset.append(status);
+                if (run.status === 'failed' && run.intent === 'create' && run.outline) addButton(actions,'按已确认的提纲重试正文',()=>taskAction(run,'retry-draft')).disabled = posting || isPending();
+            }
+            if (message.kind === 'reply' && message.content) {
+                const note = document.createElement('span'); note.setAttribute('role','status');
+                addButton(actions,run.intent === 'chat' ? '复制回复' : '复制正文',async()=>{
+                    try { await navigator.clipboard.writeText(message.content); note.textContent='已复制。'; }
+                    catch {note.textContent='复制未成功，请选中内容后手动复制。';}
+                }); actions.append(note);
+            }
+            fieldset.append(actions);
+        }
+        messagesEl.append(fieldset);
+    }
+    messagesEl.scrollTop = follow ? messagesEl.scrollHeight : previousScrollTop;
+}
 
-    if (runId) {
-        pollRun(runId);
+async function refreshList() {
+    const response = await fetch('/api/conversations');
+    if (!response.ok) throw new Error('对话列表读取失败。');
+    const list = await response.json();
+    byId('conversation-list').replaceChildren();
+    for (const item of list) {
+        const button=addButton(byId('conversation-list'),item.title || '新对话',()=>openConversation(item.id));
+        button.setAttribute('aria-current',item.id === conversationID ? 'true' : 'false');
     }
+    if (!list.length) byId('conversation-list').textContent='还没有对话。';
+}
+
+async function loadConversation(epoch = viewEpoch) {
+    clearTimeout(timer);
+    if (!conversationID) return;
+    try {
+        const response = await fetch(`/api/conversations/${encodeURIComponent(conversationID)}`,{signal:AbortSignal.timeout(8000)});
+        if (epoch !== viewEpoch) return;
+        if (!response.ok) throw new Error(`对话读取失败（HTTP ${response.status}）。`);
+        const data = await response.json();
+        if (epoch !== viewEpoch) return;
+        current=data; failures=0;
+        byId('task-topic').textContent=data.conversation.title || '新对话';
+        byId('task-id').textContent=`对话 ${data.conversation.id}`;
+        byId('welcome').hidden=data.conversation.messages.length>0;
+        if (!selectedRunID || !data.runs[selectedRunID]) selectedRunID=Object.keys(data.runs).at(-1) ?? null;
+        renderMessages(); renderSidebar(); syncComposer();
+        stateEl.textContent=isPending() ? '当前对话正在处理消息…' : '可以继续发送消息。';
+        if (isPending()) timer=setTimeout(()=>loadConversation(epoch),1000);
+    } catch (error) {
+        if (epoch !== viewEpoch) return;
+        const delay=[1000,2000,4000][failures++];
+        stateEl.textContent=delay ? `连接暂时中断，${delay/1000}秒后重试读取同一对话…` : error.message+' 请刷新重试。';
+        if (delay) timer=setTimeout(()=>loadConversation(epoch),delay);
     }
-</script>
+}
+
+async function openConversation(id) {
+    clearTimeout(timer); viewEpoch++; failures=0; conversationID=id; current=null;
+    selectedRunID=null;replyTarget=null;renderedMessages='';renderedSidebar='';
+	openAtEnd=true;
+    topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';
+    byId('messages').replaceChildren();errorEl.hidden=true;syncComposer();
+    history.replaceState(null,'',`/?conversation=${encodeURIComponent(id)}`);
+    for (const name of ['chat','hot','web']) byId(`${name}-page`).hidden=name!=='chat';
+    byId('task-sidebar').hidden=false;
+    await loadConversation();
+    await refreshList();
+}
+
+async function createConversation() {
+    const response=await fetch('/api/conversations',{method:'POST'});
+    if (!response.ok) throw new Error(await response.text());
+    return (await response.json()).id;
+}
+
+async function taskAction(run,action,feedback) {
+    if (posting || isPending()) return;
+    const epoch=viewEpoch;
+    posting=true;syncComposer();errorEl.hidden=true;
+    stateEl.textContent=feedback ? '正在修改选中的提纲…' : '正在准备正文生成…';
+    try {
+        const response=await fetch(`/api/runs/${encodeURIComponent(run.id)}/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({outline_version:run.outline_version,feedback})});
+        if (epoch!==viewEpoch) return;
+        if (!response.ok) showError(await response.text());
+        else {replyTarget=null;topicEl.value='';}
+        await loadConversation(epoch);await refreshList();
+    } catch(error) {if(epoch===viewEpoch)showError('请求失败，请刷新查看当前任务状态后重试。');}
+    finally {posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}
+}
+
+byId('composer').addEventListener('submit',async event=>{
+    event.preventDefault(); if(posting || isPending() || !topicEl.value.trim())return;
+    if(replyTarget){const run=current?.runs[replyTarget.id];if(!run || run.outline_version!==replyTarget.version){showError('提纲版本已变化，请重新选择。');return;}await taskAction(run,'outline-revisions',topicEl.value);return;}
+    posting=true;syncComposer();errorEl.hidden=true;
+    let epoch=viewEpoch;
+    try {
+        if(!conversationID){const id=await createConversation();conversationID=id;history.replaceState(null,'',`/?conversation=${encodeURIComponent(id)}`);}
+        const topic=topicEl.value;
+        const source=byId('source').value;
+        const files=Array.from(byId('materials').files);
+        const materials=await Promise.all(files.map(async file=>({name:file.name,text:await file.text()})));
+        stateEl.textContent='正在识别要求并准备任务…';
+        const response=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:conversationID,topic,source,materials})});
+        if(epoch!==viewEpoch)return;
+        if(!response.ok)showError(await response.text());
+        else {topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';}
+        await loadConversation(epoch);await refreshList();
+    }catch(error){if(epoch===viewEpoch)showError('消息发送未完成，请刷新查看记录后重试。');}
+    finally{posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}
+});
+
+byId('new-conversation').addEventListener('click',async()=>{
+    if(posting)return;
+    posting=true;syncComposer();
+    try{await openConversation(await createConversation());}catch(error){showError(error.message);}finally{posting=false;syncComposer();}
+});
+byId('cancel-reply').addEventListener('click',()=>{replyTarget=null;syncComposer();});
+byId('materials').addEventListener('change',()=>{byId('selected-materials').textContent=Array.from(byId('materials').files).map(file=>file.name).join('、');});
+document.querySelectorAll('[data-page]').forEach(button=>button.addEventListener('click',()=>{
+    for(const name of ['chat','hot','web'])byId(`${name}-page`).hidden=name!==button.dataset.page;
+    byId('task-sidebar').hidden=button.dataset.page!=='chat';
+}));
+try {
+    const legacyID=new URLSearchParams(location.search).get('run');
+    if(!conversationID && legacyID){const response=await fetch(`/api/runs/${encodeURIComponent(legacyID)}`);if(response.ok)conversationID=(await response.json()).conversation_id;}
+    if(conversationID)await openConversation(conversationID);else{await refreshList();syncComposer();}
+}catch(error){showError(error.message);}
+
+    </script>
 </body>
 </html>
