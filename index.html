@@ -15,7 +15,8 @@
         #conversation-list { max-height: 32vh; overflow-y: auto; }
         #messages { height: clamp(240px, 45vh, 560px); overflow-y: auto; overflow-anchor: none; scrollbar-gutter: stable; }
         #messages > fieldset { flex-shrink: 0; }
-        #run-materials p:target { background: #fff3bf; outline: 2px solid #d99a00; scroll-margin-top: 16px; }
+        #task-sidebar { max-height: 65vh; overflow-y: auto; }
+        #run-materials p:target, #run-materials p.citation-active { background: #fff3bf; outline: 2px solid #d99a00; scroll-margin-top: 16px; }
         [hidden] { display: none !important; }
         @media (max-width: 900px) { .workspace { grid-template-columns: 130px minmax(0, 1fr); } aside { grid-column: 2; } }
         @media (max-width: 600px) { .workspace { grid-template-columns: minmax(0, 1fr); } aside { grid-column: auto; } }
@@ -89,7 +90,7 @@
 
         <aside id="task-sidebar" class="stack" aria-label="本次任务的材料与提纲">
             <p id="sidebar-empty">引用材料或历史提纲会显示在这里。</p>
-            <fieldset id="materials-panel" hidden><legend>引用材料</legend><div id="run-materials"></div></fieldset>
+            <fieldset id="materials-panel" hidden><legend id="materials-title">引用材料</legend><div id="run-materials"></div></fieldset>
             <details id="outline-history" hidden>
                 <summary id="outline-history-title">历史提纲</summary>
                 <p>历史版本只读；确认按钮作用于当前版本。</p>
@@ -114,6 +115,8 @@ let failures = 0;
 let renderedMessages = '';
 let renderedSidebar = '';
 let openAtEnd = true;
+let latestSynthesisID = null;
+let activeCitation = null;
 
 function showError(message) { errorEl.textContent = message; errorEl.hidden = false; }
 function isPending() { return current?.conversation.messages.some(message => message.kind === 'pending') ?? false; }
@@ -150,7 +153,30 @@ function addButton(parent, text, action) {
     return button;
 }
 
-function selectTask(id) { selectedRunID = id; renderSidebar(); }
+function evidenceFor(run) {
+    if (run?.intent !== 'synthesize') return [];
+    return run.evidence?.length ? run.evidence
+        : (run.materials ?? []).map((material, index) => ({...material, id: String(index + 1)}));
+}
+function highlightCitation() {
+    for (const paragraph of byId('run-materials').children) {
+        const active = activeCitation && paragraph.id === `material-${activeCitation.runID}-${activeCitation.number}`;
+        paragraph.classList.toggle('citation-active', Boolean(active));
+    }
+}
+function selectTask(id) { selectedRunID = id; activeCitation = null; renderSidebar(); highlightCitation(); }
+function showCitation(runID, number) {
+    if (!evidenceFor(current?.runs[runID]).some(part => part.id === number)) return;
+    selectedRunID = runID;
+    activeCitation = {runID, number};
+    renderSidebar();
+    highlightCitation();
+    const target = byId(`material-${runID}-${number}`);
+    if (target) {
+        history.replaceState(null, '', `#${target.id}`);
+        target.scrollIntoView({block:'nearest', inline:'nearest'});
+    }
+}
 function renderSidebar() {
     const run = current?.runs[selectedRunID];
     const key = JSON.stringify(run);
@@ -158,13 +184,15 @@ function renderSidebar() {
     renderedSidebar = key;
     byId('run-materials').replaceChildren();
     byId('outline-history-versions').replaceChildren();
-    const materials = Boolean(run?.evidence?.length);
+    const evidence = evidenceFor(run);
+    const materials = evidence.length > 0;
     const history = Boolean(run?.outline);
     byId('materials-panel').hidden = !materials;
     byId('outline-history').hidden = !history;
     byId('sidebar-empty').hidden = materials || history;
     if (materials) {
-        for (const part of run.evidence) {
+        byId('materials-title').textContent = `任务 ${run.id} · 引用材料`;
+        for (const part of evidence) {
             const paragraph = document.createElement('p');
             paragraph.id = `material-${run.id}-${part.id}`;
             paragraph.className = 'preserve';
@@ -182,6 +210,7 @@ function renderSidebar() {
             details.append(summary,text); byId('outline-history-versions').append(details);
         }
     }
+    highlightCitation();
 }
 
 function renderMessages() {
@@ -205,13 +234,16 @@ function renderMessages() {
         if (message.role === 'assistant' && message.kind === 'pending') {
             content.textContent = run ? taskState(run) : message.content;
         } else {
-            const known = new Set((run?.evidence ?? []).map(part => part.id));
+            const known = new Set(evidenceFor(run).map(part => part.id));
             for (const part of (message.content ?? '').split(/(\[\d+(?:\.\d+)*\])/)) {
                 const number = part.match(/^\[(\d+(?:\.\d+)*)\]$/)?.[1];
                 if (message.role === 'assistant' && known.has(number)) {
                     const link = document.createElement('a'); link.textContent = part;
                     link.href = `#material-${run.id}-${number}`;
-                    link.addEventListener('click',()=>selectTask(run.id)); content.append(link);
+                    link.addEventListener('click',event=>{
+                        event.preventDefault();
+                        showCitation(run.id, number);
+                    }); content.append(link);
                 } else content.append(part);
             }
         }
@@ -279,7 +311,15 @@ async function loadConversation(epoch = viewEpoch) {
         byId('task-topic').textContent=data.conversation.title || '新对话';
         byId('task-id').textContent=`对话 ${data.conversation.id}`;
         byId('welcome').hidden=data.conversation.messages.length>0;
-        if (!selectedRunID || !data.runs[selectedRunID]) selectedRunID=Object.keys(data.runs).at(-1) ?? null;
+        const newestSynthesis = data.conversation.messages.slice().reverse()
+            .find(message => data.runs[message.run_id]?.intent === 'synthesize')?.run_id ?? null;
+        if (newestSynthesis && newestSynthesis !== latestSynthesisID) {
+            selectedRunID = newestSynthesis;
+            activeCitation = null;
+        } else if (!selectedRunID || !data.runs[selectedRunID]) {
+            selectedRunID = newestSynthesis ?? Object.keys(data.runs).at(-1) ?? null;
+        }
+        latestSynthesisID = newestSynthesis;
         renderMessages(); renderSidebar(); syncComposer();
         stateEl.textContent=isPending() ? '当前对话正在处理消息…' : '可以继续发送消息。';
         if (isPending()) timer=setTimeout(()=>loadConversation(epoch),1000);
@@ -294,6 +334,7 @@ async function loadConversation(epoch = viewEpoch) {
 async function openConversation(id) {
     clearTimeout(timer); viewEpoch++; failures=0; conversationID=id; current=null;
     selectedRunID=null;replyTarget=null;renderedMessages='';renderedSidebar='';
+	latestSynthesisID=null;activeCitation=null;
 	openAtEnd=true;
     topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';
     byId('messages').replaceChildren();errorEl.hidden=true;syncComposer();
