@@ -28,6 +28,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 	var mu sync.Mutex
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/trends/baidu", baiduTrendsHandler())
 	mux.HandleFunc("POST /api/materials/parse", parseMaterialUpload)
 	// Called only while mu is held. The auth wrapper requires an identity in production.
 	ownsRun := func(r *http.Request, run writing.Run) bool {

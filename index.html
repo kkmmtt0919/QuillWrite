@@ -667,6 +667,15 @@ body{overflow:hidden;}
 .source-entry>summary:hover{text-decoration:underline;text-underline-offset:3px;}
 .source-entry .form-input{background:transparent;border:0;border-radius:0;box-shadow:none;padding:8px 0;max-height:110px;}
 .source-entry .form-input:focus-visible{outline:1px solid var(--green-2);outline-offset:2px;}
+/* Baidu trending topics */
+.baidu-trend-list{margin:8px 0 0;padding-inline-start:2em;}
+.baidu-trend-list:empty{display:none;}
+.baidu-trend-list li+li{margin-top:4px;}
+.baidu-trend-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
+.baidu-trend-title{border:0;padding:3px 0;background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer;}
+.baidu-trend-title:hover{text-decoration:underline;}
+.baidu-trend-row a{flex:none;color:var(--ink-green);font-size:.8em;}
+#composer-baidu-trends[open] .baidu-trend-list{max-height:180px;overflow:auto;}
 .reply-context{margin-bottom:6px;}
 .composer .upload-help{max-height:80px;overflow:auto;}
 .placeholder-page{height:100%;overflow:auto;padding:24px 26px;}
@@ -837,7 +846,7 @@ body{font-size:18px;}
           <div id="conversation-list" class="session-list">正在读取对话列表…</div>
         </details>
         <div class="sidebar-foot">
-          <button class="side-foot-btn" type="button" data-page="hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>热榜<span class="placeholder-tag">待接入</span></button>
+          <button class="side-foot-btn" type="button" data-page="hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>热榜</button>
           <button class="side-foot-btn" type="button" data-page="web"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>联网写作<span class="placeholder-tag">待接入</span></button>
 
           <div class="account-area">
@@ -865,6 +874,12 @@ body{font-size:18px;}
                 <label for="source" class="main-sub">用于本次改写或提取观点的原文</label>
                 <textarea id="source" class="form-input" rows="3" placeholder="粘贴本次要处理的原文，也可以上传附件。"></textarea>
               </details>
+              <details class="source-entry" id="composer-baidu-trends">
+                <summary>百度热榜</summary>
+                <button data-baidu-refresh class="btn btn-soft-gold" type="button">刷新热榜</button>
+                <p data-baidu-status class="main-sub" role="status"></p>
+                <ol class="baidu-trend-list" data-baidu-list></ol>
+              </details>
               <div class="reply-context"><p id="composer-context" class="main-sub">在当前对话继续发送。</p><button id="cancel-reply" class="btn btn-soft-gold" type="button" hidden>取消提纲修改，继续聊天</button></div>
             <div class="composer-box">
               <label id="topic-label" class="sr-only" for="topic">问题或写作要求</label>
@@ -887,7 +902,12 @@ body{font-size:18px;}
 
         <section id="hot-page" class="placeholder-page" hidden>
           <p class="section-label">EXPLORE / 灵感</p><h1 class="main-title">热榜</h1><p class="main-sub">尚未接入平台数据。</p>
-          <div class="placeholder-grid"><div class="source-card"><h2 class="texture-title">微博 Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">抖音 Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">百度 Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">X Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">YouTube Top 10</h2><p>待接入</p></div></div>
+          <div class="placeholder-grid"><div class="source-card"><h2 class="texture-title">微博 Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">抖音 Top 10</h2><p>待接入</p></div><div class="source-card">
+            <h2 class="texture-title">百度 Top 10</h2>
+            <button data-baidu-refresh class="btn btn-soft-gold" type="button">刷新热榜</button>
+            <p data-baidu-status class="main-sub" role="status"></p>
+            <ol class="baidu-trend-list" data-baidu-list></ol>
+          </div><div class="source-card"><h2 class="texture-title">X Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">YouTube Top 10</h2><p>待接入</p></div></div>
         </section>
         <section id="web-page" class="placeholder-page" hidden>
           <p class="section-label">RESEARCH / 资料</p><h1 class="main-title">联网写作</h1><p class="main-sub">搜索与网页读取尚未接入。</p>
@@ -936,6 +956,89 @@ body{font-size:18px;}
 </dialog>
 
 <script type="module">
+const baiduRefreshButtons = document.querySelectorAll('[data-baidu-refresh]');
+const baiduStatuses = document.querySelectorAll('[data-baidu-status]');
+const baiduLists = document.querySelectorAll('[data-baidu-list]');
+let baiduLoading = false;
+let baiduLoaded = false;
+let selectedTrend = '';
+
+function selectBaiduTrend(title) {
+    if (topicEl.disabled) return;
+    const draft = topicEl.value;
+    const lines = draft.split('\n');
+    const previousLine = selectedTrend ? lines.lastIndexOf(selectedTrend) : -1;
+    if (previousLine >= 0) {
+        const start = lines.slice(0, previousLine).join('\n').length + (previousLine ? 1 : 0);
+        topicEl.setRangeText(title, start, start + selectedTrend.length, 'end');
+    } else {
+        const separator = draft.trim() && !draft.endsWith('\n') ? '\n' : '';
+        topicEl.setRangeText(separator + title, draft.trim() ? draft.length : 0, draft.length, 'end');
+    }
+    selectedTrend = title;
+    showPage('chat');
+    topicEl.dispatchEvent(new Event('input', { bubbles: true }));
+    topicEl.focus();
+}
+
+async function refreshBaiduTrends() {
+    if (baiduLoading) return;
+    baiduLoading = true;
+    for (const button of baiduRefreshButtons) button.disabled = true;
+    let message = '暂时无法读取百度热榜，请稍后刷新。';
+    for (const status of baiduStatuses) status.textContent = '正在读取百度热榜…';
+    try {
+        const response = await fetch('/api/trends/baidu');
+        if (!response.ok) {
+            const messages = {
+                401: '请先登录或选择游客身份，再刷新热榜。',
+                404: '当前服务没有热榜接口，请确认启动的是最新版。',
+                502: '后端暂时读不到百度热榜，请等 30 秒再刷新。'
+            };
+            message = messages[response.status] || `热榜请求失败（HTTP ${response.status}）。`;
+            return;
+        }
+        const snapshot = await response.json();
+        for (const list of baiduLists) {
+            const entries = snapshot.items.map(item => {
+                const entry = document.createElement('li');
+                const row = document.createElement('div');
+                row.className = 'baidu-trend-row';
+                const select = document.createElement('button');
+                select.type = 'button';
+                select.className = 'baidu-trend-title';
+                select.textContent = item.title;
+                select.addEventListener('click', () => selectBaiduTrend(item.title));
+                const source = document.createElement('a');
+                source.href = item.url;
+                source.target = '_blank';
+                source.rel = 'noopener noreferrer';
+                source.textContent = '查看热搜';
+                entry.value = item.rank;
+                row.append(select, source);
+                entry.append(row);
+                return entry;
+            });
+            list.replaceChildren(...entries);
+        }
+        baiduLoaded = true;
+        message = `${snapshot.stale ? '当前显示上次榜单。' : ''}更新时间 ${new Date(snapshot.fetched_at).toLocaleString()}`;
+    } catch {
+        message = '暂时无法读取百度热榜，请稍后刷新。';
+    } finally {
+        for (const status of baiduStatuses) status.textContent = message;
+        for (const button of baiduRefreshButtons) button.disabled = false;
+        baiduLoading = false;
+    }
+}
+
+for (const button of baiduRefreshButtons) {
+    button.addEventListener('click', () => refreshBaiduTrends());
+}
+document.getElementById('composer-baidu-trends').addEventListener('toggle', event => {
+    if (event.currentTarget.open && !baiduLoaded) refreshBaiduTrends();
+});
+
 
 const byId = id => document.getElementById(id);
 const stateEl = byId('run-state');
@@ -1148,6 +1251,7 @@ function showPage(page) {
     for(const name of ['chat','hot','web'])byId(`${name}-page`).hidden=name!==page;
     for(const link of document.querySelectorAll('[data-page]'))link.setAttribute('aria-current',link.dataset.page===page ? 'page' : 'false');
     byId('task-sidebar').hidden=page!=='chat';
+    if (page === 'hot' && !baiduLoaded) refreshBaiduTrends();
 }
 function showAuth(message = '') {
     closeAccountMenu();
