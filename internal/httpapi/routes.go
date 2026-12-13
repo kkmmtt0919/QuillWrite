@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"writing-workbench/internal/auth"
 	intentrules "writing-workbench/internal/intent"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/writing"
@@ -26,6 +27,19 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 	var mu sync.Mutex
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/materials/parse", parseMaterialUpload)
+	// Called only while mu is held. The auth wrapper requires an identity in production.
+	ownsRun := func(r *http.Request, run writing.Run) bool {
+		owner := auth.UserID(r.Context())
+		if run.OwnerID != owner {
+			return false
+		}
+		if run.ConversationID != "" {
+			conversation, ok := conversations[run.ConversationID]
+			return ok && conversation.OwnerID == owner
+		}
+		return true
+	}
 	save := func(r map[string]writing.Run, n int) error { return saveAll(r, n, conversations, nextConversationID) }
 	appendMessage := func(id, role, content, kind, runID string, version int) string {
 		conversation := conversations[id]
@@ -108,6 +122,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		defer mu.Unlock()
 		list := make([]writing.Conversation, 0, len(conversations))
 		for _, conversation := range conversations {
+			if conversation.OwnerID != auth.UserID(r.Context()) {
+				continue
+			}
 			conversation.Messages = nil
 			list = append(list, conversation)
 		}
@@ -126,7 +143,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		id := fmt.Sprintf("c%d", nextConversationID)
 		nextConversationID++
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		conversations[id] = writing.Conversation{ID: id, Title: "新对话", CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{}}
+		conversations[id] = writing.Conversation{ID: id, OwnerID: auth.UserID(r.Context()), Title: "新对话", CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{}}
 		if err := save(runs, nextID); err != nil {
 			delete(conversations, id)
 			nextConversationID--
@@ -141,13 +158,13 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		mu.Lock()
 		defer mu.Unlock()
 		conversation, ok := conversations[r.PathValue("id")]
-		if !ok {
+		if !ok || conversation.OwnerID != auth.UserID(r.Context()) {
 			http.Error(w, "对话不存在", 404)
 			return
 		}
 		tasks := map[string]writing.Run{}
 		for _, message := range conversation.Messages {
-			if run, ok := runs[message.RunID]; ok && run.ConversationID == conversation.ID {
+			if run, ok := runs[message.RunID]; ok && run.ConversationID == conversation.ID && ownsRun(r, run) {
 				tasks[run.ID] = run
 			}
 		}
@@ -168,6 +185,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 		mu.Lock()
 		run, found := runs[id]
+		found = found && ownsRun(r, run)
 		mu.Unlock()
 
 		if !found {
@@ -197,7 +215,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		if input.ConversationID != "" {
 			mu.Lock()
 			before, ok := conversations[input.ConversationID]
-			if !ok {
+			if !ok || before.OwnerID != auth.UserID(r.Context()) {
 				mu.Unlock()
 				http.Error(w, "对话不存在", 404)
 				return
@@ -336,6 +354,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		nextID++
 		run := writing.Run{
 			ID:             id,
+			OwnerID:        auth.UserID(r.Context()),
 			ConversationID: input.ConversationID,
 			ReplyMessageID: replyID,
 			Status:         "running",
@@ -409,7 +428,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		mu.Lock()
 		run, found := runs[id]
-		if !found {
+		if !found || !ownsRun(r, run) {
 			mu.Unlock()
 			http.Error(w, "找不到任务", http.StatusNotFound)
 			return
@@ -483,7 +502,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		mu.Lock()
 		run, found := runs[id]
 
-		if !found {
+		if !found || !ownsRun(r, run) {
 			mu.Unlock()
 			http.Error(w, "找不到任务", http.StatusNotFound)
 			return

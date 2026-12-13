@@ -6,6 +6,7 @@ type Material struct {
 }
 
 type Run struct {
+	OwnerID          string                `json:"owner_id,omitempty"`
 	ID               string                `json:"id"`
 	ConversationID   string                `json:"conversation_id,omitempty"`
 	ReplyMessageID   string                `json:"reply_message_id,omitempty"`

@@ -24,7 +24,22 @@
 </head>
 <body>
     <header><h1>QuillWrite</h1></header>
-    <div class="workspace">
+    <section id="auth-panel" aria-label="身份选择" hidden>
+        <h2>选择身份</h2>
+        <p>游客可直接使用；注册后可保留当前游客对话。登录已有账号会切换到该账号的数据。</p>
+        <p>游客身份保留7天；退出或清除浏览器Cookie后，无法通过用户名找回游客对话。</p>
+        <p id="auth-status" role="status" aria-live="polite"></p>
+        <button id="guest-enter" type="button">以游客身份进入</button>
+        <form id="auth-form">
+            <p><label for="auth-username">用户名</label> <input id="auth-username" name="username" autocomplete="username" required minlength="2" maxlength="32"></p>
+            <p><label for="auth-password">密码（至少6个字符）</label> <input id="auth-password" name="password" type="password" autocomplete="current-password" required minlength="6" maxlength="256"></p>
+            <button type="submit" value="login">登录</button>
+            <button type="submit" value="register">注册（保留当前游客对话）</button>
+        </form>
+        <button id="auth-cancel" type="button" hidden>返回工作台</button>
+    </section>
+    <p id="auth-loading" role="status">正在读取身份…</p>
+    <div id="workspace" class="workspace" hidden>
         <nav class="stack" aria-label="工作台导航">
             <button id="new-conversation" type="button">新建对话</button>
             <button type="button" data-page="chat">写作工作台</button>
@@ -36,8 +51,9 @@
             <button type="button" data-page="web">联网写作（占位）</button>
             <fieldset class="stack">
                 <legend>账号</legend>
-                <button type="button" disabled>头像／登录（占位）</button>
-                <button type="button" disabled>退出（占位）</button>
+                <span id="account-name"></span>
+                <button id="account-open" type="button">登录／注册</button>
+                <button id="account-logout" type="button">退出</button>
                 <button type="button" disabled>设置（占位）</button>
                 <button type="button" disabled>帮助（占位）</button>
             </fieldset>
@@ -62,9 +78,10 @@
                         <label id="topic-label" for="topic">写作要求</label>
                         <textarea id="topic" rows="4" required placeholder="例如：写一篇200字的小红书文案，或综合上传的材料。"></textarea>
                         <div id="attachment-entry" class="stack">
-                            <label for="materials">添加附件（可多选 .txt）</label>
-                            <input id="materials" type="file" accept=".txt,text/plain" multiple>
+                            <label for="materials">添加附件（可混合多选 .txt、.docx）</label>
+                            <input id="materials" type="file" accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple>
                             <span id="selected-materials"></span>
+                            <span>单文件最多2 MiB，每次上传最多8 MiB。DOCX提取正文及普通表格文字，不处理图片文字和复杂排版；TXT请使用UTF-8编码。</span>
                             <span>测试版：原文与全部附件合计最多1,200个非空白字符，包含标点。</span>
                         </div>
                         <div class="actions"><button type="button" disabled>语音（占位）</button><button id="submit" type="submit">发送</button></div>
@@ -117,12 +134,98 @@ let renderedSidebar = '';
 let openAtEnd = true;
 let latestSynthesisID = null;
 let activeCitation = null;
+let identity = null;
+let authEpoch = 0;
+let privateRequests = new AbortController();
+let authenticating = false;
+
+function showAuth(message = '') {
+    byId('auth-loading').hidden = true;
+    byId('auth-panel').hidden = false;
+    byId('workspace').hidden = true;
+    byId('auth-cancel').hidden = !identity;
+    byId('guest-enter').hidden = Boolean(identity);
+    byId('auth-status').textContent = message;
+}
+function showWorkspace() {
+    byId('auth-loading').hidden = true;
+    byId('auth-panel').hidden = true;
+    byId('workspace').hidden = false;
+    byId('account-name').textContent = identity.role === 'guest' ? '当前身份：游客' : `当前账号：${identity.username}`;
+    byId('account-open').textContent = identity.role === 'guest' ? '登录／注册' : '切换账号';
+    syncComposer();
+}
+function clearPrivateView() {
+    privateRequests.abort(); privateRequests = new AbortController();
+    clearTimeout(timer); authEpoch++; viewEpoch++;
+    conversationID=null; current=null; selectedRunID=null; replyTarget=null;
+    posting=false; failures=0; renderedMessages=''; renderedSidebar='';
+    openAtEnd=true; latestSynthesisID=null; activeCitation=null;
+    for (const id of ['messages','conversation-list','run-materials','outline-history-versions']) byId(id).replaceChildren();
+    for (const id of ['topic','source','materials','auth-password']) byId(id).value='';
+    byId('source-entry').open=false;
+    byId('selected-materials').textContent=''; byId('task-topic').textContent='新对话';
+    byId('account-name').textContent=''; byId('task-id').textContent=''; stateEl.textContent='准备就绪';
+    errorEl.hidden=true; errorEl.textContent=''; byId('welcome').hidden=false;
+    byId('materials-panel').hidden=true; byId('outline-history').hidden=true;
+    byId('sidebar-empty').hidden=false;
+    for (const name of ['chat','hot','web']) byId(`${name}-page`).hidden=name!=='chat';
+    byId('task-sidebar').hidden=false;
+    history.replaceState(null,'','/'); syncComposer();
+}
+async function apiFetch(url, options = {}) {
+    const epoch = authEpoch;
+    const response = await fetch(url, {...options, signal:AbortSignal.any([privateRequests.signal, ...(options.signal ? [options.signal] : [])])});
+    if (epoch !== authEpoch) throw new Error('身份已切换。');
+    if (response.status === 401) {
+        identity=null; clearPrivateView(); showAuth('身份已过期，请重新登录或选择游客身份。');
+        throw new Error('身份已过期。');
+    }
+    return response;
+}
+async function enterWorkspace(user, savedConversation = null, savedRun = null) {
+    identity=user; clearPrivateView(); showWorkspace();
+    if (!savedConversation && savedRun) {
+        const response=await apiFetch(`/api/runs/${encodeURIComponent(savedRun)}`);
+        if(response.ok) savedConversation=(await response.json()).conversation_id;
+    }
+    if(savedConversation) await openConversation(savedConversation);
+    else await refreshList();
+}
+async function changeIdentity(action) {
+    if(authenticating || posting)return;
+    authenticating=true;
+    for(const button of byId('auth-panel').querySelectorAll('button'))button.disabled=true;
+    byId('account-logout').disabled=true;
+    byId('auth-status').textContent='正在处理…';
+    try {
+        const response=await fetch(`/api/auth/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:byId('auth-username').value,password:byId('auth-password').value})});
+        if(!response.ok)throw new Error(await response.text());
+        if(action==='logout'){identity=null;clearPrivateView();showAuth('已退出。');}
+        else {const data=await response.json();await enterWorkspace(data.user);}
+    } catch(error) {
+        byId('auth-status').textContent=error.message || '身份操作失败，请重试。';
+        if(byId('auth-panel').hidden)showError(error.message);
+    } finally {
+        authenticating=false;
+        for(const button of byId('auth-panel').querySelectorAll('button'))button.disabled=false;
+        syncComposer();
+    }
+}
+byId('auth-form').addEventListener('submit',event=>{event.preventDefault();changeIdentity(event.submitter.value);});
+byId('guest-enter').addEventListener('click',()=>changeIdentity('guest'));
+byId('account-open').addEventListener('click',()=>{if(!posting)showAuth();});
+byId('account-logout').addEventListener('click',()=>changeIdentity('logout'));
+byId('auth-cancel').addEventListener('click',()=>{if(identity)showWorkspace();});
+
 
 function showError(message) { errorEl.textContent = message; errorEl.hidden = false; }
 function isPending() { return current?.conversation.messages.some(message => message.kind === 'pending') ?? false; }
 function syncComposer() {
     byId('submit').disabled = posting || isPending();
     byId('new-conversation').disabled = posting;
+    byId('account-open').disabled = posting || authenticating;
+    byId('account-logout').disabled = posting || authenticating;
 	topicEl.disabled = posting;
 	byId('source').disabled = posting;
 	byId('materials').disabled = posting;
@@ -287,9 +390,12 @@ function renderMessages() {
 }
 
 async function refreshList() {
-    const response = await fetch('/api/conversations');
+    const epoch=viewEpoch;
+    if(!identity)return;
+    const response = await apiFetch('/api/conversations');
     if (!response.ok) throw new Error('对话列表读取失败。');
     const list = await response.json();
+    if(epoch!==viewEpoch || !identity)return;
     byId('conversation-list').replaceChildren();
     for (const item of list) {
         const button=addButton(byId('conversation-list'),item.title || '新对话',()=>openConversation(item.id));
@@ -302,7 +408,7 @@ async function loadConversation(epoch = viewEpoch) {
     clearTimeout(timer);
     if (!conversationID) return;
     try {
-        const response = await fetch(`/api/conversations/${encodeURIComponent(conversationID)}`,{signal:AbortSignal.timeout(8000)});
+        const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversationID)}`,{signal:AbortSignal.timeout(8000)});
         if (epoch !== viewEpoch) return;
         if (!response.ok) throw new Error(`对话读取失败（HTTP ${response.status}）。`);
         const data = await response.json();
@@ -346,9 +452,11 @@ async function openConversation(id) {
 }
 
 async function createConversation() {
-    const response=await fetch('/api/conversations',{method:'POST'});
+    const response=await apiFetch('/api/conversations',{method:'POST'});
     if (!response.ok) throw new Error(await response.text());
-    return (await response.json()).id;
+    const epoch=authEpoch; const data=await response.json();
+    if(epoch!==authEpoch)throw new Error('身份已切换。');
+    return data.id;
 }
 
 async function taskAction(run,action,feedback) {
@@ -357,13 +465,13 @@ async function taskAction(run,action,feedback) {
     posting=true;syncComposer();errorEl.hidden=true;
     stateEl.textContent=feedback ? '正在修改选中的提纲…' : '正在准备正文生成…';
     try {
-        const response=await fetch(`/api/runs/${encodeURIComponent(run.id)}/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({outline_version:run.outline_version,feedback})});
+        const response=await apiFetch(`/api/runs/${encodeURIComponent(run.id)}/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({outline_version:run.outline_version,feedback})});
         if (epoch!==viewEpoch) return;
         if (!response.ok) showError(await response.text());
         else {replyTarget=null;topicEl.value='';}
         await loadConversation(epoch);await refreshList();
     } catch(error) {if(epoch===viewEpoch)showError('请求失败，请刷新查看当前任务状态后重试。');}
-    finally {posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}
+    finally {if(epoch===viewEpoch){posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}}
 }
 
 byId('composer').addEventListener('submit',async event=>{
@@ -372,25 +480,35 @@ byId('composer').addEventListener('submit',async event=>{
     posting=true;syncComposer();errorEl.hidden=true;
     let epoch=viewEpoch;
     try {
-        if(!conversationID){const id=await createConversation();conversationID=id;history.replaceState(null,'',`/?conversation=${encodeURIComponent(id)}`);}
         const topic=topicEl.value;
         const source=byId('source').value;
         const files=Array.from(byId('materials').files);
-        const materials=await Promise.all(files.map(async file=>({name:file.name,text:await file.text()})));
+        let materials=[];
+        if(files.length){
+            stateEl.textContent='正在上传并解析TXT／DOCX附件…';
+            const upload=new FormData();
+            for(const file of files)upload.append('files',file,file.name);
+            const parsed=await apiFetch('/api/materials/parse',{method:'POST',body:upload});
+            if(epoch!==viewEpoch)return;
+            if(!parsed.ok){stateEl.textContent='附件解析失败，未发送消息。';showError(await parsed.text());return;}
+            materials=(await parsed.json()).materials;
+        }
+        if(!conversationID){const id=await createConversation();if(epoch!==viewEpoch)return;conversationID=id;history.replaceState(null,'',`/?conversation=${encodeURIComponent(id)}`);}
         stateEl.textContent='正在识别要求并准备任务…';
-        const response=await fetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:conversationID,topic,source,materials})});
+        const response=await apiFetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:conversationID,topic,source,materials})});
         if(epoch!==viewEpoch)return;
         if(!response.ok)showError(await response.text());
         else {topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';}
         await loadConversation(epoch);await refreshList();
     }catch(error){if(epoch===viewEpoch)showError('消息发送未完成，请刷新查看记录后重试。');}
-    finally{posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}
+    finally{if(epoch===viewEpoch){posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}}
 });
 
 byId('new-conversation').addEventListener('click',async()=>{
     if(posting)return;
     posting=true;syncComposer();
-    try{await openConversation(await createConversation());}catch(error){showError(error.message);}finally{posting=false;syncComposer();}
+    const epoch=viewEpoch;
+    try{const id=await createConversation();if(epoch===viewEpoch)await openConversation(id);}catch(error){if(epoch===viewEpoch)showError(error.message);}finally{posting=false;syncComposer();}
 });
 byId('cancel-reply').addEventListener('click',()=>{replyTarget=null;syncComposer();});
 byId('materials').addEventListener('change',()=>{byId('selected-materials').textContent=Array.from(byId('materials').files).map(file=>file.name).join('、');});
@@ -398,11 +516,21 @@ document.querySelectorAll('[data-page]').forEach(button=>button.addEventListener
     for(const name of ['chat','hot','web'])byId(`${name}-page`).hidden=name!==button.dataset.page;
     byId('task-sidebar').hidden=button.dataset.page!=='chat';
 }));
-try {
-    const legacyID=new URLSearchParams(location.search).get('run');
-    if(!conversationID && legacyID){const response=await fetch(`/api/runs/${encodeURIComponent(legacyID)}`);if(response.ok)conversationID=(await response.json()).conversation_id;}
-    if(conversationID)await openConversation(conversationID);else{await refreshList();syncComposer();}
-}catch(error){showError(error.message);}
+async function restoreIdentity() {
+    const savedConversation=new URLSearchParams(location.search).get('conversation');
+    const savedRun=new URLSearchParams(location.search).get('run');
+    try {
+        const response=await fetch('/api/auth/session');
+        if(!response.ok)throw new Error('身份读取失败，请重试。');
+        const data=await response.json();
+        if(data.user)await enterWorkspace(data.user,savedConversation,savedRun);
+        else {identity=null;clearPrivateView();showAuth();}
+    } catch(error) {
+        if(identity)showError(error.message);
+        else showAuth(error.message);
+    }
+}
+await restoreIdentity();
 
     </script>
 </body>

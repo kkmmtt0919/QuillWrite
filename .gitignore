@@ -1,3 +1,6 @@
 .env
 runs.json
 runs.json.tmp
+auth.json
+auth.json.tmp
+runs.pre-auth.json

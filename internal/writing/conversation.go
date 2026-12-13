@@ -1,6 +1,7 @@
 package writing
 
 type Conversation struct {
+	OwnerID   string    `json:"owner_id,omitempty"`
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
 	CreatedAt string    `json:"created_at"`

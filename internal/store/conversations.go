@@ -53,7 +53,7 @@ func PrepareConversations(snapshot *RunSnapshot) bool {
 			kind = "error"
 		}
 		replyID := conversationID + "-m2"
-		snapshot.Conversations[conversationID] = writing.Conversation{ID: conversationID, Title: string(title), CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{
+		snapshot.Conversations[conversationID] = writing.Conversation{ID: conversationID, OwnerID: run.OwnerID, Title: string(title), CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{
 			{ID: conversationID + "-m1", Role: "user", Content: run.Topic, RunID: id},
 			{ID: replyID, Role: "assistant", Content: content, Kind: kind, RunID: id, OutlineVersion: version},
 		}}

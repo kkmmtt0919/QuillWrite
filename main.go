@@ -2,11 +2,13 @@ package main
 
 import (
 	"log"
+	"net"
 	"net/http"
 	"os"
 
 	"strings"
 
+	"writing-workbench/internal/auth"
 	"writing-workbench/internal/httpapi"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/store"
@@ -14,7 +16,20 @@ import (
 )
 
 func main() {
+	const addr = "127.0.0.1:8091"
+	// Acquire the port before migrating files, so an old running server cannot
+	// keep writing the pre-migration snapshot after a second instance starts.
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("启动服务失败：%v", err)
+	}
+	defer listener.Close()
+	accounts, err := auth.Open("auth.json")
+	if err != nil {
+		log.Fatalf("读取账号失败：%v", err)
+	}
 	moonshot := model.Moonshot{}
+	changed := false
 	runs := map[string]writing.Run{
 		"1": {ID: "1", Status: "running", Result: "", Topic: "topic1"},
 		"2": {ID: "2", Status: "completed", Result: "success", Topic: "topic2"},
@@ -36,7 +51,6 @@ func main() {
 		runs = snapshot.Runs
 		nextID = snapshot.NextID
 		log.Printf("已加载 %d 条任务，下一个任务 ID：%d", len(runs), nextID)
-		changed := false
 		for id, run := range runs {
 			if run.Status != "running" {
 				continue
@@ -55,17 +69,23 @@ func main() {
 		}
 		conversations = snapshot.Conversations
 		nextConversationID = snapshot.NextConversationID
-		if changed {
-			if err := store.SaveSnapshot(snapshot); err != nil {
-				log.Printf("保存中断状态失败: %v", err)
-			}
+	}
+	snapshot = store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID}
+	if store.AssignLegacyOwner(&snapshot, accounts.AdminID) {
+		if err := store.BackupLegacySnapshot(); err != nil {
+			log.Fatalf("备份历史数据失败：%v", err)
+		}
+		changed = true
+	}
+	if changed {
+		if err := store.SaveSnapshot(snapshot); err != nil {
+			log.Fatalf("保存历史数据归属失败：%v", err)
 		}
 	}
 	handler := httpapi.NewConversationHandler(runs, nextID, conversations, nextConversationID, moonshot, func(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int) error {
 		return store.SaveSnapshot(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
 	})
 
-	const addr = "127.0.0.1:8091"
 	log.Printf("Listening on http://%s", addr)
-	log.Fatal(http.ListenAndServe(addr, handler))
+	log.Fatal(http.Serve(listener, accounts.Handler(handler)))
 }
