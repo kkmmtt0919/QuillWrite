@@ -1,12 +1,13 @@
 package writing
 
 type Conversation struct {
-	OwnerID   string    `json:"owner_id,omitempty"`
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	CreatedAt string    `json:"created_at"`
-	UpdatedAt string    `json:"updated_at"`
-	Messages  []Message `json:"messages"`
+	TitleEdited bool      `json:"title_edited,omitempty"`
+	OwnerID     string    `json:"owner_id,omitempty"`
+	ID          string    `json:"id"`
+	Title       string    `json:"title"`
+	CreatedAt   string    `json:"created_at"`
+	UpdatedAt   string    `json:"updated_at"`
+	Messages    []Message `json:"messages"`
 }
 
 // Messages are display history, never automatic model context.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"writing-workbench/internal/auth"
 	intentrules "writing-workbench/internal/intent"
@@ -120,10 +121,23 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 	mux.HandleFunc("GET /api/conversations", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		list := make([]writing.Conversation, 0, len(conversations))
 		for _, conversation := range conversations {
 			if conversation.OwnerID != auth.UserID(r.Context()) {
 				continue
+			}
+			if query != "" {
+				matched := strings.Contains(strings.ToLower(conversation.Title), query)
+				for _, message := range conversation.Messages {
+					if matched {
+						break
+					}
+					matched = strings.Contains(strings.ToLower(message.Content), query)
+				}
+				if !matched {
+					continue
+				}
 			}
 			conversation.Messages = nil
 			list = append(list, conversation)
@@ -154,6 +168,81 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(conversations[id])
 	})
+	mux.HandleFunc("PATCH /api/conversations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		id := r.PathValue("id")
+		before, ok := conversations[id]
+		if !ok || before.OwnerID != auth.UserID(r.Context()) {
+			http.Error(w, "对话不存在", http.StatusNotFound)
+			return
+		}
+		var input struct {
+			Title string `json:"title"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
+			http.Error(w, "请填写新的对话名称。", http.StatusBadRequest)
+			return
+		}
+		title := strings.TrimSpace(input.Title)
+		if title == "" || utf8.RuneCountInString(title) > 80 || strings.ContainsAny(title, "\r\n") {
+			http.Error(w, "对话名称须为1至80个字符，不能包含换行。", http.StatusUnprocessableEntity)
+			return
+		}
+		updated := before
+		updated.Title = title
+		updated.TitleEdited = true
+		updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		conversations[id] = updated
+		if err := save(runs, nextID); err != nil {
+			conversations[id] = before
+			http.Error(w, "对话名称保存失败，请重试。", http.StatusInternalServerError)
+			return
+		}
+		updated.Messages = nil
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(updated)
+	})
+	mux.HandleFunc("DELETE /api/conversations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		id := r.PathValue("id")
+		before, ok := conversations[id]
+		owner := auth.UserID(r.Context())
+		if !ok || before.OwnerID != owner {
+			http.Error(w, "对话不存在", http.StatusNotFound)
+			return
+		}
+		busy := conversationBusy(id)
+		removedRuns := map[string]writing.Run{}
+		for runID, run := range runs {
+			if run.ConversationID != id || run.OwnerID != owner {
+				continue
+			}
+			if run.Status == "running" {
+				busy = true
+			}
+			removedRuns[runID] = run
+		}
+		if busy {
+			http.Error(w, "这条对话仍在处理消息，请完成后再删除。", http.StatusConflict)
+			return
+		}
+		delete(conversations, id)
+		for runID := range removedRuns {
+			delete(runs, runID)
+		}
+		if err := save(runs, nextID); err != nil {
+			conversations[id] = before
+			for runID, run := range removedRuns {
+				runs[runID] = run
+			}
+			http.Error(w, "对话删除保存失败，请重试。", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
 	mux.HandleFunc("GET /api/conversations/{id}", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -228,7 +317,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			userMessageID = appendMessage(input.ConversationID, "user", input.Topic, "", "", 0)
 			replyID = appendMessage(input.ConversationID, "assistant", "正在识别要求并准备任务…", "pending", "", 0)
 			conversation := conversations[input.ConversationID]
-			if len(before.Messages) == 0 {
+			if len(before.Messages) == 0 && !before.TitleEdited {
 				title := []rune(strings.TrimSpace(input.Topic))
 				if len(title) > 24 {
 					title = title[:24]
