@@ -10,6 +10,7 @@ import (
 
 	"writing-workbench/internal/auth"
 	"writing-workbench/internal/httpapi"
+	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/store"
 	"writing-workbench/internal/writing"
@@ -100,7 +101,9 @@ func main() {
 	}
 	handler := httpapi.NewConversationHandler(runs, nextID, conversations, nextConversationID, moonshot, func(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int) error {
 		return database.Save(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
-	})
+	}, httpapi.WithLongTermMemory(database, func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int, owner string, change memory.Change) error {
+		return database.SaveWithMemory(store.RunSnapshot{Runs: r, NextID: n, Conversations: c, NextConversationID: nc}, owner, change)
+	}))
 
 	log.Printf("Listening on http://%s", addr)
 	log.Fatal(http.Serve(listener, accounts.Handler(handler)))

@@ -36,6 +36,7 @@ func (m Moonshot) call(system, input string) (string, error) {
 }
 
 func (m Moonshot) callWithEffort(system, input, effort string) (string, error) {
+	system = m.personalizedSystem(system)
 	state := m.context
 	state.History = nil
 	if state.OriginalRequest != "" || state.EffectiveRequest != "" || state.Outline != "" || state.Draft != "" || state.Materials != "" {

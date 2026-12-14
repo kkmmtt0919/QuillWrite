@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"writing-workbench/internal/memory"
 )
 
 var moonshotClient = &http.Client{Timeout: 60 * time.Second}
@@ -98,7 +99,10 @@ func sendMoonshot(messages []ChatMessage, effort string) (string, error) {
 
 }
 
-type Moonshot struct{ context PromptContext }
+type Moonshot struct {
+	context  PromptContext
+	memories []memory.Entry
+}
 
 func (m Moonshot) Chat(input string) (string, error) {
 	return m.call("你是 QuillWrite 写作助手，负责普通问答、写作思路讨论和日常交流。直接回答当前问题。"+

@@ -14,6 +14,7 @@ import (
 
 	"writing-workbench/internal/auth"
 	intentrules "writing-workbench/internal/intent"
+	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/writing"
 )
@@ -24,10 +25,15 @@ func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot
 	})
 }
 
-func NewConversationHandler(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int, moonshot model.Moonshot, saveAll func(map[string]writing.Run, int, map[string]writing.Conversation, int) error) http.Handler {
+func NewConversationHandler(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int, moonshot model.Moonshot, saveAll func(map[string]writing.Run, int, map[string]writing.Conversation, int) error, opts ...HandlerOption) http.Handler {
+	var options handlerOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 
 	var mu sync.Mutex
 	mux := http.NewServeMux()
+	registerMemoryRoutes(mux, options)
 	mux.HandleFunc("POST /api/materials/parse", parseMaterialUpload)
 	mux.HandleFunc("GET /api/trends/baidu", baiduTrendsHandler())
 	// Called only while mu is held. The auth wrapper requires an identity in production.
@@ -280,7 +286,17 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		for runID := range removedRuns {
 			delete(runs, runID)
 		}
-		if err := save(runs, nextID); err != nil {
+		var saveErr error
+		if r.URL.Query().Get("delete_memories") == "true" && options.memories != nil {
+			if options.saveWithMemory == nil {
+				saveErr = fmt.Errorf("memory transaction unavailable")
+			} else {
+				saveErr = options.saveWithMemory(runs, nextID, conversations, nextConversationID, owner, memory.Change{Action: "forget_source", SourceConversationID: id})
+			}
+		} else {
+			saveErr = save(runs, nextID)
+		}
+		if saveErr != nil {
 			conversations[id] = before
 			for runID, run := range removedRuns {
 				runs[runID] = run
@@ -410,6 +426,83 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, message, status)
 		}
 
+		// Only the explicit current user request is eligible. Attachments and
+		// generated text can never become personal memory through this path.
+		if options.memories != nil && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 && memory.CommandCandidate(input.Topic) {
+			if input.ConversationID == "" || options.saveWithMemory == nil {
+				reject("请先新建对话，再发送长期记忆指令。", 422)
+				return
+			}
+			entries, err := options.memories.ListMemories(auth.UserID(r.Context()))
+			if err != nil {
+				reject("长期记忆读取失败，请稍后重试。", 503)
+				return
+			}
+			decision, err := moonshot.ParseMemoryCommand(input.Topic, entries)
+			if err != nil {
+				reject(err.Error(), 422)
+				return
+			}
+			if decision.Action != "none" {
+				change := memory.Change{Action: "none", SourceConversationID: input.ConversationID, SourceMessageID: userMessageID}
+				message := ""
+				switch decision.Action {
+				case "upsert":
+					change.Action = "upsert"
+					change.Input = memory.Input{Kind: decision.Kind, Scope: decision.Scope, Key: decision.Key, Value: decision.Value}
+					message = "已记住：" + decision.Key + "——" + decision.Value + "。你可以在设置的长期记忆中查看、修改或删除。"
+					if enabled, e := options.memories.MemoryEnabled(auth.UserID(r.Context())); e != nil {
+						reject("长期记忆读取失败，请重试。", 503)
+						return
+					} else if !enabled {
+						message += "当前已关闭长期记忆使用，开启后才会用于回复。"
+					}
+				case "forget":
+					change.Action = "forget"
+					change.IDs = decision.IDs
+					message = fmt.Sprintf("已忘记所选的%d条长期记忆；后续回复不再检索使用这些条目。", len(decision.IDs))
+				case "list":
+					if len(entries) == 0 {
+						message = "还没有保存长期记忆。你可以说“记住：我平时喜欢简洁、口语化的表达”，或在设置中手动添加。"
+					} else {
+						var b strings.Builder
+						b.WriteString("已保存的长期记忆：\n")
+						for _, e := range entries {
+							fmt.Fprintf(&b, "• %s：%s\n", e.Key, e.Value)
+						}
+						message = b.String()
+					}
+				case "clarify":
+					message = decision.Clarification
+				}
+				mu.Lock()
+				before := conversations[input.ConversationID]
+				updated := before
+				updated.Messages = append([]writing.Message(nil), before.Messages...)
+				for i := range updated.Messages {
+					if updated.Messages[i].ID == replyID {
+						updated.Messages[i].Kind = "memory"
+						updated.Messages[i].Content = message
+					}
+				}
+				updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				conversations[input.ConversationID] = updated
+				err = options.saveWithMemory(runs, nextID, conversations, nextConversationID, auth.UserID(r.Context()), change)
+				if err != nil {
+					conversations[input.ConversationID] = before
+				}
+				mu.Unlock()
+				if err != nil {
+					reject("长期记忆未能保存，原有记忆未变，请重试。", 500)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(201)
+				json.NewEncoder(w).Encode(map[string]string{"memory_action": decision.Action, "conversation_id": input.ConversationID})
+				return
+			}
+		}
+
 		var followup model.TurnDecision
 		if hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
 			var err error
@@ -521,6 +614,11 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 
+		personalizedModel, personalizeErr := personalize(options, moonshot, auth.UserID(r.Context()), input.Topic, intent)
+		if personalizeErr != nil {
+			reject("长期记忆读取失败，请重试。", 503)
+			return
+		}
 		mu.Lock()
 
 		id := strconv.Itoa(nextID)
@@ -612,9 +710,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		mu.Unlock()
 		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
 
-		runner := moonshot.WithContext(promptContext)
+		runner := personalizedModel.WithContext(promptContext)
 		if run.Intent != "chat" && input.ConversationID != "" {
-			runner = moonshot.WithContext(run.PromptContext(promptContext))
+			runner = personalizedModel.WithContext(run.PromptContext(promptContext))
 		}
 		go func(task writing.Run, referenceText string) {
 			generated := writing.GenerateInitial(task, referenceText, runner)
@@ -655,9 +753,15 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
 			return
 		}
+		personalizedModel, personalizeErr := personalize(options, moonshot, auth.UserID(r.Context()), input.Feedback, "create")
+		if personalizeErr != nil {
+			mu.Unlock()
+			http.Error(w, "长期记忆读取失败，请重试。", 503)
+			return
+		}
 		actionContext := writing.ContextFor(conversations[run.ConversationID], runs, false)
 		actionContext = run.PromptContext(actionContext)
-		actionModel := moonshot.WithContext(actionContext)
+		actionModel := personalizedModel.WithContext(actionContext)
 		var actionErr error
 		run, actionErr = beginAction(run, input.Feedback)
 		mu.Unlock()
@@ -680,7 +784,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		if !strings.Contains(decision.EffectiveRequest, "字") {
 			words = run.TargetWords
 		}
-		revision, err := moonshot.WithContext(updatedContext).ReviseOutline(decision.EffectiveRequest, run.Outline, input.Feedback, run.Genre, words)
+		revision, err := personalizedModel.WithContext(updatedContext).ReviseOutline(decision.EffectiveRequest, run.Outline, input.Feedback, run.Genre, words)
 		writing.LogModelStage(id, "生成修订提纲", started, err)
 		if err != nil {
 			mu.Lock()
@@ -753,6 +857,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 
+		personalizedModel, personalizeErr := personalize(options, moonshot, auth.UserID(r.Context()), run.Requirements(), "create")
+		if personalizeErr != nil {
+			mu.Unlock()
+			http.Error(w, "长期记忆读取失败，请重试。", 503)
+			return
+		}
 		approved := run
 		var actionErr error
 		approved, actionErr = beginAction(run, fmt.Sprintf("确认提纲 V%d，生成正文", run.OutlineVersion))
@@ -774,7 +884,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 		draftContext := writing.ContextFor(conversations[run.ConversationID], runs, false)
-		draftModel := moonshot.WithContext(approved.PromptContext(draftContext))
+		draftModel := personalizedModel.WithContext(approved.PromptContext(draftContext))
 		mu.Unlock()
 		go func(task writing.Run) {
 			generated := writing.GenerateDraft(task, draftModel)
