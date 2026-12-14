@@ -4,3 +4,6 @@ runs.json.tmp
 auth.json
 auth.json.tmp
 runs.pre-auth.json
+*.db
+*.db-shm
+*.db-wal

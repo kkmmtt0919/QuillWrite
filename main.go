@@ -16,7 +16,10 @@ import (
 )
 
 func main() {
-	const addr = "127.0.0.1:8091"
+	addr := os.Getenv("WORKBENCH_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8091"
+	}
 	// Acquire the port before migrating files, so an old running server cannot
 	// keep writing the pre-migration snapshot after a second instance starts.
 	listener, err := net.Listen("tcp", addr)
@@ -29,6 +32,15 @@ func main() {
 		log.Fatalf("读取账号失败：%v", err)
 	}
 	moonshot := model.Moonshot{}
+	databasePath := os.Getenv("WORKBENCH_DB")
+	if databasePath == "" {
+		databasePath = "workbench.db"
+	}
+	database, err := store.OpenSQLite(databasePath)
+	if err != nil {
+		log.Fatalf("打开 SQLite 数据库失败：%v", err)
+	}
+	defer database.Close()
 	changed := false
 	runs := map[string]writing.Run{
 		"1": {ID: "1", Status: "running", Result: "", Topic: "topic1"},
@@ -38,7 +50,11 @@ func main() {
 	nextID := 4
 	conversations := map[string]writing.Conversation{}
 	nextConversationID := 1
-	snapshot, err := store.LoadSnapshot()
+	snapshot, err := database.Load()
+	if os.IsNotExist(err) {
+		snapshot, err = store.LoadSnapshot()
+		changed = true // Import legacy JSON once, or persist a fresh database.
+	}
 	switch {
 	case os.IsNotExist(err):
 		// 第一次运行，没有快照，使用上面初始化的任务和编号。
@@ -78,12 +94,12 @@ func main() {
 		changed = true
 	}
 	if changed {
-		if err := store.SaveSnapshot(snapshot); err != nil {
+		if err := database.Save(snapshot); err != nil {
 			log.Fatalf("保存历史数据归属失败：%v", err)
 		}
 	}
 	handler := httpapi.NewConversationHandler(runs, nextID, conversations, nextConversationID, moonshot, func(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int) error {
-		return store.SaveSnapshot(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
+		return database.Save(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
 	})
 
 	log.Printf("Listening on http://%s", addr)

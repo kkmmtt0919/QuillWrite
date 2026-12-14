@@ -1,6 +1,7 @@
 package writing
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -19,7 +20,46 @@ func LogModelStage(taskID, stage string, started time.Time, err error) {
 }
 
 func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run {
-	taskID, intent, topic, source, evidence := run.ID, run.Intent, run.Topic, run.Source, run.Evidence
+	taskID, intent, topic, source, evidence := run.ID, run.Intent, run.Requirements(), run.Source, run.Evidence
+	if run.Action == "revise_outline" {
+		revision, err := moonshot.ReviseOutline(topic, run.Outline, run.Topic, run.Genre, run.TargetWords)
+		if err != nil {
+			run.Status = "failed"
+			run.Result = "提纲修订失败，之前的版本仍然保留。"
+			if errors.Is(err, model.ErrContextTooLarge) {
+				run.Result = err.Error()
+			}
+			return run
+		}
+		run.OutlineHistory = append(append([]OutlineHistoryEntry(nil), run.OutlineHistory...), OutlineHistoryEntry{Version: run.OutlineVersion, Text: run.Outline})
+		run.PreviousOutline = run.Outline
+		run.Outline = revision.Outline
+		run.OutlineChanges = revision.Changes
+		run.OutlineVersion++
+		run.Status = "awaiting_outline_approval"
+		return run
+	}
+	if run.Action == "revise_draft" {
+		result, err := moonshot.ReviseDraft(topic, run.Topic, run.Genre, run.TargetWords)
+		if err != nil {
+			run.Status = "failed"
+			run.Result = "稿件修改失败，之前的版本仍然保留。"
+			if errors.Is(err, model.ErrContextTooLarge) {
+				run.Result = err.Error()
+			}
+			return run
+		}
+		run.Status = "completed"
+		run.Result = result
+		run.DocumentVersion++
+		if len(run.Evidence) > 0 {
+			run.CitationWarnings = citationWarnings(result, run.Evidence)
+		}
+		return run
+	}
+	if run.Action == "approve" {
+		return GenerateDraft(run, moonshot)
+	}
 
 	var result, outline string
 	var warnings []string
@@ -81,6 +121,9 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 
 	run.Status = status
 	run.Result = result
+	if status == "completed" && intent != "chat" {
+		run.DocumentVersion = 1
+	}
 	run.Outline = outline
 	run.CitationWarnings = warnings
 	if outline != "" {
@@ -91,7 +134,7 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 
 func GenerateDraft(run Run, moonshot model.Moonshot) Run {
 	started := time.Now()
-	result, err := moonshot.DraftFromOutline(run.Topic, run.Outline, run.Genre, run.TargetWords)
+	result, err := moonshot.DraftFromOutline(run.Requirements(), run.Outline, run.Genre, run.TargetWords)
 	LogModelStage(run.ID, "生成正文", started, err)
 	run.Status = "completed"
 	if err != nil {
@@ -100,7 +143,13 @@ func GenerateDraft(run Run, moonshot model.Moonshot) Run {
 		if run.WritingMode == "direct" {
 			result = "正文生成失败，请重新提交。"
 		}
+		if errors.Is(err, model.ErrContextTooLarge) {
+			result = err.Error()
+		}
 	}
 	run.Result = result
+	if err == nil {
+		run.DocumentVersion++
+	}
 	return run
 }

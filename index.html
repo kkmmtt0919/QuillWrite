@@ -127,7 +127,7 @@ button{font-family:inherit;cursor:pointer;}
 .btn-soft-gold{background:#EDE3CC;color:#7A6438;border-color:rgba(192,161,101,.3);}
 .btn-outline{background:transparent;color:var(--ink-green);border-color:var(--green-2);}
 .btn-icon{width:38px;height:38px;border-radius:50%;padding:0;justify-content:center;background:#EDE3CC;color:var(--ink-green);}
-.btn-icon svg{width:16px;height:16px;}
+.btn-icon svg{width:18px;height:18px;}
 
 .type-card,.texture-card{
   border:1px solid var(--border);
@@ -237,7 +237,7 @@ button{font-family:inherit;cursor:pointer;}
   transition:transform .18s ease,background .18s ease;
 }
 .new-session:hover{background:#45614F;transform:translateY(-1px);}
-.new-session svg{width:15px;height:15px;}
+.new-session svg{width:17px;height:17px;}
 .session-list{margin-top:18px;display:flex;flex-direction:column;gap:8px;}
 .session{
   border:1px solid transparent;
@@ -260,7 +260,7 @@ button{font-family:inherit;cursor:pointer;}
   padding:8px;border-radius:10px;font-size:14px;text-align:left;width:100%;
 }
 .side-foot-btn:hover{background:rgba(255,253,247,.6);color:var(--ink-green);}
-.side-foot-btn svg{width:15px;height:15px;color:var(--green-2);}
+.side-foot-btn svg{width:17px;height:17px;color:var(--green-2);}
 
 /* 中间主区 */
 .main{flex:1;min-width:0;padding:24px 26px;display:flex;flex-direction:column;}
@@ -312,7 +312,7 @@ button{font-family:inherit;cursor:pointer;}
   transition:border-color .18s ease,color .18s ease,background .18s ease;
 }
 .copy-btn:hover{border-color:var(--green-2);color:var(--ink-green);background:rgba(232,240,229,.5);}
-.copy-btn svg{width:13px;height:13px;}
+.copy-btn svg{width:15px;height:15px;}
 .copy-btn.copied{color:var(--ink-green);border-color:var(--green-2);background:#E8F0E5;}
 
 .composer{margin-top:16px;}
@@ -343,7 +343,7 @@ button{font-family:inherit;cursor:pointer;}
   transition:background .18s ease,color .18s ease;
 }
 .ico-btn:hover{background:#E8F0E5;color:var(--ink-green);}
-.ico-btn svg{width:17px;height:17px;}
+.ico-btn svg{width:19px;height:19px;}
 .send-btn{
   width:38px;height:38px;border-radius:50%;
   border:0;background:var(--ink-green);color:#FBF7ED;
@@ -352,7 +352,7 @@ button{font-family:inherit;cursor:pointer;}
   transition:transform .18s ease,background .18s ease;
 }
 .send-btn:hover{background:#45614F;transform:translateY(-1px);}
-.send-btn svg{width:18px;height:18px;}
+.send-btn svg{width:20px;height:20px;}
 
 /* 右侧辅助 */
 .aside{width:290px;flex:none;padding:24px 20px;border-left:1px solid rgba(220,207,182,.55);}
@@ -621,7 +621,7 @@ body{overflow:hidden;}
 .account-trigger .avatar{width:32px;height:32px;font-size:16px;flex:none;}
 .account-trigger .account-name{display:block;min-width:0;max-width:none;font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .account-more{display:flex;align-items:center;justify-content:center;margin-left:auto;color:var(--ink-soft);flex:none;}
-.account-more svg{width:18px;height:18px;}
+.account-more svg{width:20px;height:20px;}
 .account-menu{
   position:fixed;inset:auto;margin:0;width:248px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 16px);
   overflow:auto;padding:6px;background:var(--card-inner);color:var(--ink);
@@ -636,7 +636,7 @@ body{overflow:hidden;}
 .account-menu .menu-item:not(:disabled):hover,.account-menu .menu-item:focus-visible{background:#E8F0E5;color:var(--ink-green);}
 .account-menu .menu-item:focus-visible{outline:2px solid var(--green-2);outline-offset:-2px;}
 .account-menu .menu-item:disabled{opacity:.6;}
-.account-menu .menu-item svg{width:16px;height:16px;flex:none;color:var(--green-2);}
+.account-menu .menu-item svg{width:18px;height:18px;flex:none;color:var(--green-2);}
 .account-menu .menu-divider{height:1px;background:var(--border);margin:5px 8px;}
 
 /* One continuous history pane and a bottom-anchored composer. */
@@ -667,6 +667,10 @@ body{overflow:hidden;}
 .source-entry>summary:hover{text-decoration:underline;text-underline-offset:3px;}
 .source-entry .form-input{background:transparent;border:0;border-radius:0;box-shadow:none;padding:8px 0;max-height:110px;}
 .source-entry .form-input:focus-visible{outline:1px solid var(--green-2);outline-offset:2px;}
+#memory-panel[open]{max-height:220px;overflow:auto;padding-right:8px;}
+#memory-panel label{display:inline-flex;align-items:center;gap:6px;margin:5px 10px 5px 0;}
+#memory-turns{font:inherit;color:var(--ink-green);background:var(--paper);border:1px solid var(--border);border-radius:6px;padding:4px;}
+#current-requirements{max-height:80px;overflow:auto;}
 /* Baidu trending topics */
 .baidu-trend-list{margin:8px 0 0;padding-inline-start:2em;}
 .baidu-trend-list:empty{display:none;}
@@ -708,7 +712,7 @@ body{overflow:hidden;}
 .brand-wordmark .en{align-self:flex-end;font-size:13px;letter-spacing:.02em;line-height:1;margin-bottom:1px;}
 .brand-tools{display:flex;gap:0;margin-left:auto;flex:none;}
 .brand-tools .ico-btn{width:28px;height:32px;}
-.brand-tools svg,.expand-sidebar svg{width:18px;height:18px;}
+.brand-tools svg,.expand-sidebar svg{width:20px;height:20px;}
 .app-shell:has(#workspace[hidden]) .brand-tools{display:none;}
 .conversation-search{margin-top:12px;flex:none;}
 .search-input-wrap{position:relative;}
@@ -744,7 +748,7 @@ body{overflow:hidden;}
 
 .references-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;}
 .references-head .aside-title{margin:0;}
-.references-head .ico-btn svg,.expand-references svg{width:18px;height:18px;}
+.references-head .ico-btn svg,.expand-references svg{width:20px;height:20px;}
 .expand-references{display:none;position:fixed;right:14px;top:18px;z-index:5;width:32px;height:32px;background:var(--paper);}
 .app-shell.references-collapsed:not(.sidebar-collapsed){grid-template-columns:var(--sidebar-width) minmax(0,1fr);}
 .app-shell.sidebar-collapsed.references-collapsed{grid-template-columns:minmax(0,1fr);}
@@ -756,7 +760,7 @@ body{overflow:hidden;}
 .session-row{position:relative;flex:none;min-width:0;}
 .session-row .session{padding-right:42px;}
 .conversation-more{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:28px;height:28px;opacity:0;pointer-events:none;}
-.conversation-more svg{width:17px;height:17px;}
+.conversation-more svg{width:19px;height:19px;}
 .session-row:hover .conversation-more,.session-row.selected .conversation-more,.session-row:focus-within .conversation-more,.conversation-more[aria-expanded="true"]{opacity:1;pointer-events:auto;}
 @media(hover:none),(pointer:coarse){.conversation-more{opacity:1;pointer-events:auto;}}
 .conversation-menu{width:156px;}
@@ -786,11 +790,11 @@ body{font-size:18px;}
 .assistant-message,.assistant-message:last-child{background:transparent;border-radius:0;padding:6px 0;}
 .draft-message .actions{margin-top:8px;}
 .draft-message .copy-btn{
-  width:28px;height:28px;min-width:28px;display:inline-flex;align-items:center;justify-content:center;
-  align-self:auto;margin:0 0 0 auto;padding:0;border:0;border-radius:7px;
+  width:32px;height:32px;min-width:32px;display:inline-flex;align-items:center;justify-content:center;
+  align-self:auto;margin:0;padding:0;border:0;border-radius:7px;
   background:transparent;box-shadow:none;color:var(--green-2);opacity:.65;
 }
-.draft-message .copy-btn svg{width:16px;height:16px;}
+.draft-message .copy-btn svg{width:18px;height:18px;}
 .draft-message:hover .copy-btn,.draft-message:focus-within .copy-btn{opacity:1;}
 .draft-message .copy-btn:hover{background:rgba(232,240,229,.6);color:var(--ink-green);}
 .draft-message .copy-btn.copied{background:transparent;color:var(--ink-green);opacity:1;}
@@ -869,6 +873,17 @@ body{font-size:18px;}
             <div id="messages" class="stack" aria-label="当前对话的消息"></div>
           </div>
           <form id="composer" class="composer">
+              <details class="source-entry" id="memory-panel">
+                <summary>对话记忆与当前任务</summary>
+                <p class="main-sub">记住当前要求、提纲和稿件，支持继续修改；只在这条对话中使用。</p>
+                <label><input id="memory-enabled" type="checkbox" checked> 启用对话记忆</label>
+                <label for="memory-turns">近期对话轮数</label>
+                <select id="memory-turns"><option value="1">1轮</option><option value="2">2轮</option><option value="3">3轮</option><option value="4">4轮</option><option value="5">5轮</option><option value="6" selected>6轮</option><option value="7">7轮</option><option value="8">8轮</option><option value="9">9轮</option><option value="10">10轮</option><option value="11">11轮</option><option value="12">12轮</option></select>
+                <button id="save-memory" type="button" class="btn btn-outline">保存设置</button>
+                <p id="memory-status" class="main-sub" role="status"></p>
+                <p id="current-requirements" class="main-sub preserve"></p>
+                <label><input id="new-task" type="checkbox"> 本次开始新任务，不沿用之前的要求和稿件</label>
+              </details>
               <details id="source-entry" class="source-entry">
                 <summary>添加原文</summary>
                 <label for="source" class="main-sub">用于本次改写或提取观点的原文</label>
@@ -1038,7 +1053,6 @@ for (const button of baiduRefreshButtons) {
 document.getElementById('composer-baidu-trends').addEventListener('toggle', event => {
     if (event.currentTarget.open && !baiduLoaded) refreshBaiduTrends();
 });
-
 
 const byId = id => document.getElementById(id);
 const stateEl = byId('run-state');
@@ -1293,6 +1307,12 @@ function clearPrivateView() {
     for (const id of ['messages','conversation-list','run-materials','outline-history-versions']) byId(id).replaceChildren();
     for (const id of ['topic','source','materials','auth-password']) byId(id).value='';
     byId('source-entry').open=false;
+    byId('memory-panel').open=false;
+    byId('memory-enabled').checked=true;
+    byId('memory-turns').value='6';
+    byId('new-task').checked=false;
+    byId('memory-status').textContent='';
+    byId('current-requirements').textContent='';
     byId('selected-materials').textContent=''; byId('task-topic').textContent='新对话';
     byId('account-name').textContent=''; byId('task-id').textContent=''; stateEl.textContent='准备就绪';
     errorEl.hidden=true; errorEl.textContent=''; byId('welcome').hidden=false;
@@ -1387,6 +1407,10 @@ byId('auth-cancel').addEventListener('click',()=>{if(identity)showWorkspace();})
 function showError(message) { errorEl.textContent = message; errorEl.hidden = false; }
 function isPending() { return current?.conversation.messages.some(message => message.kind === 'pending') ?? false; }
 function syncComposer() {
+    byId('save-memory').disabled = posting || isPending() || !conversationID;
+    byId('memory-enabled').disabled = posting || isPending() || !conversationID;
+    byId('memory-turns').disabled = posting || isPending() || !conversationID;
+    byId('new-task').disabled = posting || isPending() || Boolean(replyTarget);
     byId('submit').disabled = posting || isPending();
     byId('new-conversation').disabled = posting;
     for(const button of byId('conversation-list').querySelectorAll('.conversation-more'))button.disabled=posting;
@@ -1407,7 +1431,9 @@ function syncComposer() {
     byId('submit').title=submitLabel+' · Ctrl / ⌘ + Enter';
     byId('composer-context').textContent = replyTarget
         ? '这条意见只修改选中的提纲。取消后可继续普通聊天或提出新要求。'
-        : '在当前对话继续发送。模型只接收本条要求及本次原文、附件，不自动读取聊天历史。';
+        : current?.conversation.memory?.enabled === false
+            ? '对话记忆已关闭；本条消息独立处理。仍可明确选择提纲进行修改。'
+            : '可以接着说“缩短一点”“换个语气”或“加个例子”，沿用当前要求与稿件。';
 }
 
 function taskState(run) {
@@ -1538,7 +1564,7 @@ function renderMessages() {
         if (message.role === 'assistant' && run) {
             const actions = document.createElement('div'); actions.className = 'actions';
             if (run.evidence?.length || run.outline) addButton(actions,'查看本任务材料／提纲',()=>selectTask(run.id));
-            if (message.kind === 'outline' && message.outline_version === run.outline_version && run.status === 'awaiting_outline_approval') {
+            if (message.kind === 'outline' && message.outline_version === run.outline_version && run.status === 'awaiting_outline_approval' && (!current.conversation.active_run_id || current.conversation.active_run_id===run.id)) {
                 addButton(actions,'修改这份提纲',()=>{replyTarget={id:run.id,version:run.outline_version};syncComposer();topicEl.focus();}).disabled = posting || isPending();
                 addButton(actions,'确认这版，生成正文',()=>taskAction(run,'approve'),'btn btn-solid').disabled = posting || isPending();
             }
@@ -1617,6 +1643,12 @@ async function loadConversation(epoch = viewEpoch) {
         const data = await response.json();
         if (epoch !== viewEpoch) return;
         current=data; failures=0;
+        const memory=data.conversation.memory ?? {enabled:true,recent_turns:6};
+        byId('memory-enabled').checked=memory.enabled;
+        byId('memory-turns').value=String(memory.recent_turns);
+        byId('memory-status').textContent=memory.enabled ? `已启用 · 最多参考近期${memory.recent_turns}轮对话` : '已关闭 · 不自动读取历史要求和稿件';
+        const active=data.runs[data.conversation.active_run_id];
+        byId('current-requirements').textContent=active ? `当前有效要求：${active.effective_request || active.topic}` : '尚无当前写作任务。';
         byId('task-topic').textContent=data.conversation.title || '新对话';
         byId('task-id').textContent=`对话 ${data.conversation.id}`;
         byId('welcome').hidden=data.conversation.messages.length>0;
@@ -1646,6 +1678,7 @@ async function openConversation(id) {
 	latestSynthesisID=null;activeCitation=null;
 	openAtEnd=true;
     topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';
+    byId('new-task').checked=false;
     byId('messages').replaceChildren();renderSidebar();errorEl.hidden=true;syncComposer();
     history.replaceState(null,'',`/?conversation=${encodeURIComponent(id)}`);
     showPage('chat');
@@ -1698,10 +1731,10 @@ byId('composer').addEventListener('submit',async event=>{
         }
         if(!conversationID){const id=await createConversation();if(epoch!==viewEpoch)return;conversationID=id;history.replaceState(null,'',`/?conversation=${encodeURIComponent(id)}`);}
         stateEl.textContent='正在识别要求并准备任务…';
-        const response=await apiFetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:conversationID,topic,source,materials})});
+        const response=await apiFetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({conversation_id:conversationID,topic,source,materials,new_task:byId('new-task').checked})});
         if(epoch!==viewEpoch)return;
         if(!response.ok)showError(await response.text());
-        else {topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';}
+        else {topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';byId('new-task').checked=false;}
         await loadConversation(epoch);await refreshList();
     }catch(error){if(epoch===viewEpoch)showError('消息发送未完成，请刷新查看记录后重试。');}
     finally{if(epoch===viewEpoch){posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}}
@@ -1715,6 +1748,19 @@ byId('new-conversation').addEventListener('click',async()=>{
     try{const id=await createConversation();if(epoch===viewEpoch)await openConversation(id);}catch(error){if(epoch===viewEpoch)showError(error.message);}finally{posting=false;syncComposer();}
 });
 byId('cancel-reply').addEventListener('click',()=>{replyTarget=null;syncComposer();});
+byId('save-memory').addEventListener('click',async()=>{
+    if(posting || isPending() || !conversationID)return;
+    const epoch=viewEpoch;
+    const settings={enabled:byId('memory-enabled').checked,recent_turns:Number(byId('memory-turns').value)};
+    posting=true;syncComposer();
+    try {
+        const response=await apiFetch(`/api/conversations/${encodeURIComponent(conversationID)}/memory`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)});
+        if(epoch!==viewEpoch)return;
+        if(!response.ok)showError(await response.text());
+        await loadConversation(epoch);
+    }catch(error){if(epoch===viewEpoch)showError('记忆设置保存失败，请重试。');}
+    finally{if(epoch===viewEpoch){posting=false;syncComposer();}}
+});
 byId('add-materials').addEventListener('click',()=>byId('materials').click());
 topicEl.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'&&!event.isComposing){event.preventDefault();byId('composer').requestSubmit();}});
 byId('materials').addEventListener('change',()=>{byId('selected-materials').textContent=Array.from(byId('materials').files).map(file=>file.name).join('、');});

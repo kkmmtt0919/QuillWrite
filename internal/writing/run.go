@@ -6,6 +6,12 @@ type Material struct {
 }
 
 type Run struct {
+	TaskID           string                `json:"task_id,omitempty"`
+	ParentRunID      string                `json:"parent_run_id,omitempty"`
+	OriginalRequest  string                `json:"original_request,omitempty"`
+	EffectiveRequest string                `json:"effective_request,omitempty"`
+	Action           string                `json:"action,omitempty"`
+	DocumentVersion  int                   `json:"document_version,omitempty"`
 	OwnerID          string                `json:"owner_id,omitempty"`
 	ID               string                `json:"id"`
 	ConversationID   string                `json:"conversation_id,omitempty"`
@@ -34,6 +40,7 @@ type OutlineHistoryEntry struct {
 }
 
 type CreateRunInput struct {
+	NewTask        bool       `json:"new_task,omitempty"`
 	ConversationID string     `json:"conversation_id,omitempty"`
 	Topic          string     `json:"topic"`
 	Source         string     `json:"source"`

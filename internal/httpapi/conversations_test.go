@@ -17,7 +17,7 @@ import (
 func TestConversationLifecycle(t *testing.T) {
 	t.Setenv("MOONSHOT_API_KEY", "test-only")
 	previous := http.DefaultTransport
-	requests := make(chan string, 10)
+	requests := make(chan string, 100)
 	http.DefaultTransport = voiceTestTransport(func(r *http.Request) (*http.Response, error) {
 		var request struct {
 			Messages []struct {
@@ -27,12 +27,15 @@ func TestConversationLifecycle(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			return nil, err
 		}
-		if len(request.Messages) != 2 {
-			t.Error("conversation history leaked into model")
-		}
-		requests <- request.Messages[1].Content
+		requests <- request.Messages[len(request.Messages)-1].Content
 		content := "仅回答当前消息"
 		system := request.Messages[0].Content
+		if strings.Contains(system, "续轮解析器") {
+			content = `{"action":"chat","effective_request":"","clarification":""}`
+			if strings.Contains(request.Messages[len(request.Messages)-1].Content, "增加实例") {
+				content = `{"action":"revise_outline","effective_request":"写一篇800字的文章，增加实例","clarification":""}`
+			}
+		}
 		if strings.Contains(system, "输出提纲") {
 			content = "提纲V1"
 		}
@@ -124,7 +127,7 @@ func TestConversationLifecycle(t *testing.T) {
 		t.Fatalf("order=%+v", c.Messages)
 	}
 	if <-requests != "你好" || <-requests != "谢谢" {
-		t.Fatal("model did not receive independent requests")
+		t.Fatal("model did not receive the latest user message")
 	}
 	other, _ := read(second)
 	if len(other.Messages) != 0 {

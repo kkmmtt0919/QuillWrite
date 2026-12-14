@@ -28,8 +28,8 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 	var mu sync.Mutex
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/trends/baidu", baiduTrendsHandler())
 	mux.HandleFunc("POST /api/materials/parse", parseMaterialUpload)
+	mux.HandleFunc("GET /api/trends/baidu", baiduTrendsHandler())
 	// Called only while mu is held. The auth wrapper requires an identity in production.
 	ownsRun := func(r *http.Request, run writing.Run) bool {
 		owner := auth.UserID(r.Context())
@@ -43,6 +43,21 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		return true
 	}
 	save := func(r map[string]writing.Run, n int) error { return saveAll(r, n, conversations, nextConversationID) }
+	currentTaskVersion := func(run writing.Run) bool {
+		active, ok := writing.ActiveRun(conversations[run.ConversationID], runs)
+		if !ok || active.ID == run.ID {
+			return true
+		}
+		taskID := run.TaskID
+		if taskID == "" {
+			taskID = run.ID
+		}
+		activeTaskID := active.TaskID
+		if activeTaskID == "" {
+			activeTaskID = active.ID
+		}
+		return taskID != activeTaskID
+	}
 	appendMessage := func(id, role, content, kind, runID string, version int) string {
 		conversation := conversations[id]
 		messageID := fmt.Sprintf("%s-m%d", id, len(conversation.Messages)+1)
@@ -78,6 +93,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 		}
 		conversation.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if run.Intent != "chat" && (run.Status == "completed" || run.Status == "awaiting_outline_approval") {
+			conversation.ActiveRunID = run.ID
+		}
 		conversations[conversationID] = conversation
 	}
 	conversationBusy := func(id string) bool {
@@ -204,6 +222,35 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(updated)
 	})
+	mux.HandleFunc("PATCH /api/conversations/{id}/memory", func(w http.ResponseWriter, r *http.Request) {
+		var input writing.MemorySettings
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil || input.RecentTurns < 1 || input.RecentTurns > 12 {
+			http.Error(w, "历史轮数须为1至12轮。", 422)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		id := r.PathValue("id")
+		before, ok := conversations[id]
+		if !ok || before.OwnerID != auth.UserID(r.Context()) {
+			http.Error(w, "对话不存在", 404)
+			return
+		}
+		if conversationBusy(id) {
+			http.Error(w, "当前对话正在处理消息，请完成后修改记忆设置。", 409)
+			return
+		}
+		updated := before
+		updated.Memory = &input
+		conversations[id] = updated
+		if err := save(runs, nextID); err != nil {
+			conversations[id] = before
+			http.Error(w, "记忆设置保存失败", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(input)
+	})
 	mux.HandleFunc("DELETE /api/conversations/{id}", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -302,6 +349,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		replyID := ""
 		userMessageID := ""
+		var promptContext model.PromptContext
+		var active writing.Run
+		hasActive := false
 		if input.ConversationID != "" {
 			mu.Lock()
 			before, ok := conversations[input.ConversationID]
@@ -314,6 +364,10 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				mu.Unlock()
 				http.Error(w, "当前对话仍在处理上一条消息，请稍后发送。", 409)
 				return
+			}
+			if !input.NewTask && before.MemorySettings().Enabled {
+				promptContext = writing.ContextFor(before, runs, true)
+				active, hasActive = writing.ActiveRun(before, runs)
 			}
 			userMessageID = appendMessage(input.ConversationID, "user", input.Topic, "", "", 0)
 			replyID = appendMessage(input.ConversationID, "assistant", "正在识别要求并准备任务…", "pending", "", 0)
@@ -356,7 +410,23 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, message, status)
 		}
 
-		if strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
+		var followup model.TurnDecision
+		if hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
+			var err error
+			followup, err = moonshot.WithContext(promptContext).ResolveTurn(input.Topic, active.Outline != "", active.Status == "completed" && active.Result != "")
+			if err != nil {
+				reject(err.Error(), http.StatusBadGateway)
+				return
+			}
+			if followup.Action == "clarify" {
+				reject(followup.Clarification, 422)
+				return
+			}
+			if followup.Action == "new_task" {
+				promptContext = model.PromptContext{}
+			}
+		}
+		if followup.Action == "" && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
 			switch strings.Trim(input.Topic, " \t\r\n。！？!?，,。") {
 			case "整理一下", "帮我整理一下", "整理", "帮我整理":
 				reject("请贴上要润色的原文，或上传要综合的材料。", http.StatusUnprocessableEntity)
@@ -372,13 +442,26 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		rolesResolved := false
 		classificationStarted := time.Now()
 		classificationSource := "规则"
-		intent, err := intentrules.Resolve(input.Topic, func(classificationInput string) (string, error) {
-			classificationSource = "Kimi"
-			var classifyErr error
-			decision, classifyErr = moonshot.Classify(classificationInput, hasSource, names)
-			rolesResolved = classifyErr == nil
-			return decision.Intent, classifyErr
-		})
+		classificationInput := input.Topic
+		if followup.Action == "new_task" {
+			classificationInput = followup.EffectiveRequest
+		}
+		resolveIntent := func() (string, error) {
+			if followup.Action == "chat" {
+				return "chat", nil
+			}
+			if followup.Action == "revise_outline" || followup.Action == "revise_draft" || followup.Action == "approve" {
+				return active.Intent, nil
+			}
+			return intentrules.Resolve(classificationInput, func(classificationInput string) (string, error) {
+				classificationSource = "Kimi"
+				var classifyErr error
+				decision, classifyErr = moonshot.Classify(classificationInput, hasSource, names)
+				rolesResolved = classifyErr == nil
+				return decision.Intent, classifyErr
+			})
+		}
+		intent, err := resolveIntent()
 		classificationElapsed := time.Since(classificationStarted).Round(time.Microsecond)
 		if err != nil {
 			log.Printf("提交失败 | 意图识别 | 来源=%s | 耗时=%s | %v", classificationSource, classificationElapsed, err)
@@ -420,7 +503,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				fmt.Fprintf(&references, "[%d] %s\n%s\n\n", number, material.Name, material.Text)
 			}
 		}
-		if intent == "rewrite" && strings.TrimSpace(input.Source) == "" {
+		if intent == "rewrite" && strings.TrimSpace(input.Source) == "" && followup.Action != "revise_draft" {
 			reject("请提供原文内容，或明确指定哪份附件作为底稿。", http.StatusUnprocessableEntity)
 			return
 		}
@@ -433,7 +516,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			evidence = writing.CollectEvidence(materials)
 		}
-		if intent == "synthesize" && len(evidence) == 0 {
+		if intent == "synthesize" && len(evidence) == 0 && followup.Action != "revise_draft" {
 			reject("请粘贴要提取观点或综合的原文，或上传材料。", http.StatusUnprocessableEntity)
 			return
 		}
@@ -443,21 +526,61 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		id := strconv.Itoa(nextID)
 		nextID++
 		run := writing.Run{
-			ID:             id,
-			OwnerID:        auth.UserID(r.Context()),
-			ConversationID: input.ConversationID,
-			ReplyMessageID: replyID,
-			Status:         "running",
-			Result:         "",
-			Topic:          input.Topic,
-			Intent:         intent,
-			Source:         input.Source,
-			Materials:      input.Materials,
-			Evidence:       evidence,
+			TaskID:           id,
+			OriginalRequest:  classificationInput,
+			EffectiveRequest: classificationInput,
+			ID:               id,
+			OwnerID:          auth.UserID(r.Context()),
+			ConversationID:   input.ConversationID,
+			ReplyMessageID:   replyID,
+			Status:           "running",
+			Result:           "",
+			Topic:            input.Topic,
+			Intent:           intent,
+			Source:           input.Source,
+			Materials:        input.Materials,
+			Evidence:         evidence,
 		}
 
 		if intent == "create" {
-			run.Genre, run.TargetWords, run.WritingMode = intentrules.CreateOptions(input.Topic)
+			run.Genre, run.TargetWords, run.WritingMode = intentrules.CreateOptions(classificationInput)
+		}
+		if followup.Action == "revise_outline" || followup.Action == "revise_draft" || followup.Action == "approve" {
+			// Each edit is a new run/version. Prior requirements and documents stay
+			// intact even if this generation fails or the process restarts.
+			run.TaskID = active.TaskID
+			if run.TaskID == "" {
+				run.TaskID = active.ID
+			}
+			run.ParentRunID = active.ID
+			run.Action = followup.Action
+			run.OriginalRequest = active.OriginalRequest
+			if run.OriginalRequest == "" {
+				run.OriginalRequest = active.Topic
+			}
+			run.EffectiveRequest = followup.EffectiveRequest
+			run.Outline = active.Outline
+			run.OutlineVersion = active.OutlineVersion
+			run.OutlineHistory = active.OutlineHistory
+			run.Genre = active.Genre
+			run.TargetWords = active.TargetWords
+			run.WritingMode = active.WritingMode
+			genre, words, _ := intentrules.CreateOptions(followup.EffectiveRequest)
+			if genre != "article" {
+				run.Genre = genre
+			}
+			if strings.Contains(followup.EffectiveRequest, "字") {
+				run.TargetWords = words
+			}
+			run.DocumentVersion = active.DocumentVersion
+			if run.DocumentVersion == 0 && active.Result != "" {
+				run.DocumentVersion = 1
+			}
+			run.Materials = active.Materials
+			run.Evidence = active.Evidence
+			if followup.Action == "revise_draft" {
+				run.Source = active.Result
+			}
 		}
 		runs[id] = run
 		if input.ConversationID != "" {
@@ -489,8 +612,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		mu.Unlock()
 		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
 
+		runner := moonshot.WithContext(promptContext)
+		if run.Intent != "chat" && input.ConversationID != "" {
+			runner = moonshot.WithContext(run.PromptContext(promptContext))
+		}
 		go func(task writing.Run, referenceText string) {
-			generated := writing.GenerateInitial(task, referenceText, moonshot)
+			generated := writing.GenerateInitial(task, referenceText, runner)
 			mu.Lock()
 			runs[task.ID] = generated
 			finishReply(task.ConversationID, task.ReplyMessageID, generated)
@@ -523,11 +650,14 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "找不到任务", http.StatusNotFound)
 			return
 		}
-		if run.Status != "awaiting_outline_approval" || run.OutlineVersion != *input.Version {
+		if run.Status != "awaiting_outline_approval" || run.OutlineVersion != *input.Version || !currentTaskVersion(run) {
 			mu.Unlock()
 			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
 			return
 		}
+		actionContext := writing.ContextFor(conversations[run.ConversationID], runs, false)
+		actionContext = run.PromptContext(actionContext)
+		actionModel := moonshot.WithContext(actionContext)
 		var actionErr error
 		run, actionErr = beginAction(run, input.Feedback)
 		mu.Unlock()
@@ -536,7 +666,21 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 		started := time.Now()
-		revision, err := moonshot.ReviseOutline(run.Topic, run.Outline, input.Feedback, run.Genre, run.TargetWords)
+		decision, err := actionModel.ResolveTurn(input.Feedback, true, false)
+		if err != nil || decision.Action != "revise_outline" {
+			mu.Lock()
+			failAction(run, "无法确定提纲修改要求，请补充具体修改意见。")
+			mu.Unlock()
+			http.Error(w, "无法确定提纲修改要求，请补充具体修改意见。", 422)
+			return
+		}
+		updatedContext := actionContext
+		updatedContext.EffectiveRequest = decision.EffectiveRequest
+		_, words, _ := intentrules.CreateOptions(decision.EffectiveRequest)
+		if !strings.Contains(decision.EffectiveRequest, "字") {
+			words = run.TargetWords
+		}
+		revision, err := moonshot.WithContext(updatedContext).ReviseOutline(decision.EffectiveRequest, run.Outline, input.Feedback, run.Genre, words)
 		writing.LogModelStage(id, "生成修订提纲", started, err)
 		if err != nil {
 			mu.Lock()
@@ -559,6 +703,11 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 		updated := current
+		if updated.OriginalRequest == "" {
+			updated.OriginalRequest = current.Topic
+		}
+		updated.EffectiveRequest = decision.EffectiveRequest
+		updated.TargetWords = words
 		history := append([]writing.OutlineHistoryEntry(nil), current.OutlineHistory...)
 		if len(history) == 0 && current.PreviousOutline != "" {
 			history = append(history, writing.OutlineHistoryEntry{Version: current.OutlineVersion - 1, Text: current.PreviousOutline})
@@ -598,7 +747,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 
-		if run.Intent != "create" || run.Status != expectedStatus || run.OutlineVersion != *input.Version || strings.TrimSpace(run.Outline) == "" {
+		if run.Intent != "create" || run.Status != expectedStatus || run.OutlineVersion != *input.Version || strings.TrimSpace(run.Outline) == "" || !currentTaskVersion(run) {
 			mu.Unlock()
 			http.Error(w, "任务状态或提纲版本已变更，请刷新页面。", http.StatusConflict)
 			return
@@ -624,9 +773,11 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "无法保存正文生成状态，请重试。", http.StatusInternalServerError)
 			return
 		}
+		draftContext := writing.ContextFor(conversations[run.ConversationID], runs, false)
+		draftModel := moonshot.WithContext(approved.PromptContext(draftContext))
 		mu.Unlock()
 		go func(task writing.Run) {
-			generated := writing.GenerateDraft(task, moonshot)
+			generated := writing.GenerateDraft(task, draftModel)
 			mu.Lock()
 			runs[task.ID] = generated
 			finishReply(task.ConversationID, task.ReplyMessageID, generated)

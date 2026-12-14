@@ -1,0 +1,157 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	_ "modernc.org/sqlite"
+	"writing-workbench/internal/writing"
+)
+
+type SQLite struct{ db *sql.DB }
+
+func OpenSQLite(path string) (*SQLite, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK(id=1), next_run_id INTEGER NOT NULL, next_conversation_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, metadata TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, seq INTEGER NOT NULL, id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(conversation_id,seq), UNIQUE(conversation_id,id));
+CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, conversation_id TEXT NOT NULL, task_id TEXT NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS runs_conversation ON runs(conversation_id);
+CREATE INDEX IF NOT EXISTS conversations_owner ON conversations(owner_id);
+PRAGMA user_version=1;`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &SQLite{db: db}, nil
+}
+
+func (s *SQLite) Close() error { return s.db.Close() }
+
+// Save writes a consistent application snapshot in one transaction. The demo
+// server serializes mutations; rows remain queryable and JSON payloads allow
+// additive task/context fields without lossy migrations.
+func (s *SQLite) Save(snapshot RunSnapshot) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`DELETE FROM messages; DELETE FROM runs; DELETE FROM conversations;`); err != nil {
+		return err
+	}
+	for _, c := range snapshot.Conversations {
+		messages := c.Messages
+		c.Messages = nil
+		data, e := json.Marshal(c)
+		if e != nil {
+			return e
+		}
+		if _, err = tx.Exec("INSERT INTO conversations VALUES(?,?,?)", c.ID, c.OwnerID, string(data)); err != nil {
+			return err
+		}
+		for seq, m := range messages {
+			data, e := json.Marshal(m)
+			if e != nil {
+				return e
+			}
+			if _, err = tx.Exec("INSERT INTO messages VALUES(?,?,?,?,?,?)", c.ID, seq, m.ID, m.Role, m.Content, string(data)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, r := range snapshot.Runs {
+		data, e := json.Marshal(r)
+		if e != nil {
+			return e
+		}
+		if _, err = tx.Exec("INSERT INTO runs VALUES(?,?,?,?,?)", r.ID, r.OwnerID, r.ConversationID, r.TaskID, string(data)); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec("INSERT INTO app_state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET next_run_id=excluded.next_run_id,next_conversation_id=excluded.next_conversation_id", snapshot.NextID, snapshot.NextConversationID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLite) Load() (RunSnapshot, error) {
+	result := RunSnapshot{Runs: map[string]writing.Run{}, Conversations: map[string]writing.Conversation{}}
+	err := s.db.QueryRow("SELECT next_run_id,next_conversation_id FROM app_state WHERE id=1").Scan(&result.NextID, &result.NextConversationID)
+	if err == sql.ErrNoRows {
+		return result, os.ErrNotExist
+	}
+	if err != nil {
+		return result, err
+	}
+	load := func(query string, consume func([]byte) error) error {
+		rows, err := s.db.Query(query)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var data []byte
+			if err := rows.Scan(&data); err != nil {
+				return err
+			}
+			if err := consume(data); err != nil {
+				return fmt.Errorf("decode database row: %w", err)
+			}
+		}
+		return rows.Err()
+	}
+	if err = load("SELECT metadata FROM conversations", func(data []byte) error {
+		var c writing.Conversation
+		if e := json.Unmarshal(data, &c); e != nil {
+			return e
+		}
+		c.Messages = []writing.Message{}
+		result.Conversations[c.ID] = c
+		return nil
+	}); err != nil {
+		return result, err
+	}
+	// The conversation key is stored separately from the message DTO.
+	rows, err := s.db.Query("SELECT conversation_id,payload FROM messages ORDER BY conversation_id,seq")
+	if err != nil {
+		return result, err
+	}
+	for rows.Next() {
+		var id string
+		var data []byte
+		if err = rows.Scan(&id, &data); err != nil {
+			break
+		}
+		var m writing.Message
+		if err = json.Unmarshal(data, &m); err != nil {
+			break
+		}
+		c := result.Conversations[id]
+		c.Messages = append(c.Messages, m)
+		result.Conversations[id] = c
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return result, err
+	}
+	err = load("SELECT payload FROM runs", func(data []byte) error {
+		var r writing.Run
+		if e := json.Unmarshal(data, &r); e != nil {
+			return e
+		}
+		result.Runs[r.ID] = r
+		return nil
+	})
+	return result, err
+}

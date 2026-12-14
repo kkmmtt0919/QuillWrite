@@ -77,5 +77,28 @@ func PrepareConversations(snapshot *RunSnapshot) bool {
 		}
 		snapshot.Conversations[id] = conversation
 	}
+	for id, run := range snapshot.Runs {
+		if run.TaskID != "" {
+			continue
+		}
+		run.TaskID = run.ID
+		run.OriginalRequest = run.Topic
+		run.EffectiveRequest = run.Topic
+		if run.Intent != "chat" && run.Status == "completed" && run.Result != "" {
+			run.DocumentVersion = 1
+		}
+		snapshot.Runs[id] = run
+		changed = true
+	}
+	for id, c := range snapshot.Conversations {
+		if c.ActiveRunID != "" {
+			continue
+		}
+		if run, ok := writing.ActiveRun(c, snapshot.Runs); ok {
+			c.ActiveRunID = run.ID
+			snapshot.Conversations[id] = c
+			changed = true
+		}
+	}
 	return changed
 }
