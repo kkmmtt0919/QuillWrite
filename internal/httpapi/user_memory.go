@@ -8,11 +8,16 @@ import (
 	"writing-workbench/internal/auth"
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/preferences"
 	"writing-workbench/internal/writing"
+	"writing-workbench/internal/webresearch"
 )
 
 type MemorySnapshotSave func(map[string]writing.Run, int, map[string]writing.Conversation, int, string, memory.Change) error
 type handlerOptions struct {
+	preferences    preferences.Repository
+	webClient      *webresearch.Client
+	webRepo        WebRepository
 	memories       memory.Repository
 	saveWithMemory MemorySnapshotSave
 }

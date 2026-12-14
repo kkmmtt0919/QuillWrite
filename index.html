@@ -68,7 +68,7 @@ body{
 }
 .section-label{
   font-family:var(--font-serif);
-  font-size:15px;
+  font-size:calc(15px + var(--ui-font-step,0px));
   letter-spacing:.12em;
   color:var(--ink-faint);
   margin:0 0 14px;
@@ -88,11 +88,11 @@ button{font-family:inherit;cursor:pointer;}
 .brand-head .mark{width:38px;height:38px;}
 .brand-head .wordmark{
   font-family:var(--font-en);
-  font-size:34px;font-weight:600;line-height:1;
+  font-size:calc(34px + var(--ui-font-step,0px));font-weight:600;line-height:1;
   color:var(--ink-green-deep);letter-spacing:.01em;
 }
 .brand-head .sub{
-  font-family:var(--font-serif);font-size:13px;
+  font-family:var(--font-serif);font-size:calc(13px + var(--ui-font-step,0px));
   color:var(--green-2);letter-spacing:.18em;margin-top:6px;
 }
 .brand-divider{height:1px;background:var(--border);opacity:.7;margin:0 0 30px;}
@@ -106,8 +106,8 @@ button{font-family:inherit;cursor:pointer;}
   text-align:center;
 }
 .swatch .chip{height:54px;border-radius:8px;margin-bottom:9px;border:1px solid rgba(69,65,55,.06);}
-.swatch .nm{font-size:12px;color:var(--ink-soft);line-height:1.3;}
-.swatch .hex{font-family:var(--font-en);font-size:12px;color:var(--ink-faint);letter-spacing:.02em;}
+.swatch .nm{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:1.3;}
+.swatch .hex{font-family:var(--font-en);font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);letter-spacing:.02em;}
 
 .btn-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;}
 .btn-row.tight{gap:10px;}
@@ -115,7 +115,7 @@ button{font-family:inherit;cursor:pointer;}
   border:1px solid transparent;
   border-radius:999px;
   padding:9px 18px;
-  font-size:14px;
+  font-size:calc(14px + var(--ui-font-step,0px));
   line-height:1;
   display:inline-flex;align-items:center;gap:7px;
   transition:transform .18s ease,box-shadow .18s ease,background .18s ease;
@@ -138,17 +138,17 @@ button{font-family:inherit;cursor:pointer;}
 }
 .type-heading{
   font-family:var(--font-cn-title);
-  font-size:34px;color:var(--ink-green-deep);
+  font-size:calc(34px + var(--ui-font-step,0px));color:var(--ink-green-deep);
   margin:0 0 12px;letter-spacing:.04em;
 }
 .type-en{
-  font-family:var(--font-en);font-size:18px;color:var(--green-2);
+  font-family:var(--font-en);font-size:calc(18px + var(--ui-font-step,0px));color:var(--green-2);
   margin:0 0 14px;letter-spacing:.02em;
 }
-.type-en span{font-family:var(--font-sans);font-size:14px;margin-left:8px;}
-.type-body{font-size:14px;color:var(--ink-soft);line-height:1.9;margin:0;}
-.texture-title{font-family:var(--font-serif);font-size:15px;color:var(--ink);margin:0 0 8px;letter-spacing:.04em;}
-.texture-body{font-size:14px;color:var(--ink-faint);line-height:1.85;margin:0;}
+.type-en span{font-family:var(--font-sans);font-size:calc(14px + var(--ui-font-step,0px));margin-left:8px;}
+.type-body{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:1.9;margin:0;}
+.texture-title{font-family:var(--font-serif);font-size:calc(15px + var(--ui-font-step,0px));color:var(--ink);margin:0 0 8px;letter-spacing:.04em;}
+.texture-body{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-faint);line-height:1.85;margin:0;}
 
 /* ============ 主界面 ============ */
 .app-shell{
@@ -169,11 +169,11 @@ button{font-family:inherit;cursor:pointer;}
 .brand .mark{width:40px;height:40px;}
 .brand .cn{
   font-family:var(--font-cn-title);
-  font-size:23px;letter-spacing:.14em;
+  font-size:calc(23px + var(--ui-font-step,0px));letter-spacing:.14em;
   color:var(--ink-green-deep);line-height:1;
 }
 .brand .en{
-  font-family:var(--font-en);font-size:16px;
+  font-family:var(--font-en);font-size:calc(16px + var(--ui-font-step,0px));
   color:var(--green-2);letter-spacing:.06em;line-height:1;
   align-self:baseline;
 }
@@ -184,7 +184,7 @@ button{font-family:inherit;cursor:pointer;}
   background:var(--card-inner);
   border:1px solid var(--border);
   border-radius:18px;
-  font-size:15px;color:var(--ink);
+  font-size:calc(15px + var(--ui-font-step,0px));color:var(--ink);
   min-width:112px;justify-content:space-between;
   transition:border-color .18s ease,background .18s ease;
 }
@@ -203,14 +203,14 @@ button{font-family:inherit;cursor:pointer;}
 .flow-menu button{
   display:block;width:100%;text-align:left;
   border:0;background:transparent;color:var(--ink);
-  padding:9px 12px;border-radius:9px;font-size:15px;
+  padding:9px 12px;border-radius:9px;font-size:calc(15px + var(--ui-font-step,0px));
 }
 .flow-menu button:hover{background:#E8F0E5;color:var(--ink-green);}
 .avatar{
   width:38px;height:38px;border-radius:50%;
   background:var(--green-2);color:#FBF7ED;
   display:flex;align-items:center;justify-content:center;
-  font-family:var(--font-cn-title);font-size:18px;
+  font-family:var(--font-cn-title);font-size:calc(18px + var(--ui-font-step,0px));
 }
 
 .workspace{display:flex;min-height:760px;background:var(--paper);}
@@ -223,7 +223,7 @@ button{font-family:inherit;cursor:pointer;}
   border-right:1px solid rgba(220,207,182,.55);
 }
 .side-label{
-  font-size:12px;letter-spacing:.16em;color:var(--ink-faint);
+  font-size:calc(12px + var(--ui-font-step,0px));letter-spacing:.16em;color:var(--ink-faint);
   padding:0 8px;margin-bottom:12px;text-transform:uppercase;
 }
 .new-session{
@@ -232,7 +232,7 @@ button{font-family:inherit;cursor:pointer;}
   border:0;border-radius:20px;
   padding:12px 14px;
   display:flex;align-items:center;gap:8px;
-  font-size:15px;font-weight:500;
+  font-size:calc(15px + var(--ui-font-step,0px));font-weight:500;
   box-shadow:0 6px 18px rgba(79,110,92,.24),0 2px 6px rgba(79,110,92,.14);
   transition:transform .18s ease,background .18s ease;
 }
@@ -249,15 +249,15 @@ button{font-family:inherit;cursor:pointer;}
 }
 .session:hover{background:rgba(255,253,247,.5);}
 .session.active{background:var(--card-inner);border-color:var(--border);box-shadow:0 2px 8px rgba(69,65,55,.04);}
-.session .t{font-size:14px;color:var(--ink);line-height:1.45;
+.session .t{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink);line-height:1.45;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .session.active .t{color:var(--ink-green-deep);font-weight:500;}
-.session .m{font-size:12px;color:var(--ink-faint);margin-top:4px;}
+.session .m{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);margin-top:4px;}
 .sidebar-foot{margin-top:auto;padding-top:24px;display:flex;flex-direction:column;gap:4px;}
 .side-foot-btn{
   border:0;background:transparent;color:var(--ink-soft);
   display:flex;align-items:center;gap:9px;
-  padding:8px;border-radius:10px;font-size:14px;text-align:left;width:100%;
+  padding:8px;border-radius:10px;font-size:calc(14px + var(--ui-font-step,0px));text-align:left;width:100%;
 }
 .side-foot-btn:hover{background:rgba(255,253,247,.6);color:var(--ink-green);}
 .side-foot-btn svg{width:17px;height:17px;color:var(--green-2);}
@@ -267,22 +267,22 @@ button{font-family:inherit;cursor:pointer;}
 .main-head{margin-bottom:16px;}
 .main-title{
   font-family:var(--font-cn-title);
-  font-size:30px;color:var(--ink-green-deep);
+  font-size:calc(30px + var(--ui-font-step,0px));color:var(--ink-green-deep);
   margin:0 0 6px;letter-spacing:.04em;font-weight:400;
 }
-.main-sub{font-size:13px;color:var(--ink-faint);margin:0;}
+.main-sub{font-size:calc(13px + var(--ui-font-step,0px));color:var(--ink-faint);margin:0;}
 .status-bar{
   display:flex;align-items:center;gap:10px;
   background:#E8F0E5;
   border:1px solid rgba(121,146,134,.25);
   border-radius:14px;
   padding:11px 16px;
-  font-size:13px;color:var(--ink-green);
+  font-size:calc(13px + var(--ui-font-step,0px));color:var(--ink-green);
   margin-bottom:16px;
 }
 .status-dot{width:7px;height:7px;border-radius:50%;background:var(--ink-green);flex:none;}
 .status-bar .sep{color:var(--green-2);}
-.status-bar .done{margin-left:auto;color:var(--green-2);font-size:12px;}
+.status-bar .done{margin-left:auto;color:var(--green-2);font-size:calc(12px + var(--ui-font-step,0px));}
 
 .draft-card{
   flex:1;min-height:420px;
@@ -294,21 +294,21 @@ button{font-family:inherit;cursor:pointer;}
   box-shadow:0 2px 10px rgba(69,65,55,.03);
 }
 .draft-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}
-.draft-head .t{font-size:14px;color:var(--ink-soft);font-weight:500;}
+.draft-head .t{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);font-weight:500;}
 .readonly{
-  font-size:12px;color:var(--green-2);
+  font-size:calc(12px + var(--ui-font-step,0px));color:var(--green-2);
   background:#E8F0E5;border-radius:999px;
   padding:4px 10px;
 }
-.draft-lead{font-size:14px;color:var(--ink);margin:0 0 14px;line-height:1.8;}
-.draft-body{font-size:14px;color:var(--ink-soft);line-height:2;margin:0;}
+.draft-lead{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink);margin:0 0 14px;line-height:1.8;}
+.draft-body{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:2;margin:0;}
 .copy-btn{
   align-self:flex-start;
   margin-top:16px;
   display:inline-flex;align-items:center;gap:7px;
   border:1px solid var(--border);
   background:transparent;color:var(--ink-soft);
-  border-radius:999px;padding:7px 13px;font-size:13px;
+  border-radius:999px;padding:7px 13px;font-size:calc(13px + var(--ui-font-step,0px));
   transition:border-color .18s ease,color .18s ease,background .18s ease;
 }
 .copy-btn:hover{border-color:var(--green-2);color:var(--ink-green);background:rgba(232,240,229,.5);}
@@ -329,7 +329,7 @@ button{font-family:inherit;cursor:pointer;}
 .composer-input{
   width:100%;min-height:44px;resize:none;
   border:0;outline:0;background:transparent;
-  font-family:inherit;font-size:15px;color:var(--ink);
+  font-family:inherit;font-size:calc(15px + var(--ui-font-step,0px));color:var(--ink);
   line-height:1.7;
 }
 .composer-input::placeholder{color:var(--ink-faint);}
@@ -359,7 +359,7 @@ button{font-family:inherit;cursor:pointer;}
 /* 右侧辅助 */
 .aside{width:290px;flex:none;padding:24px 20px;border-left:1px solid rgba(220,207,182,.55);}
 .aside-title{
-  font-family:var(--font-serif);font-size:15px;color:var(--ink-soft);
+  font-family:var(--font-serif);font-size:calc(15px + var(--ui-font-step,0px));color:var(--ink-soft);
   letter-spacing:.12em;margin:0 0 14px;
 }
 .aside-rule{height:1px;background:var(--border);margin-bottom:16px;opacity:.8;}
@@ -370,13 +370,13 @@ button{font-family:inherit;cursor:pointer;}
   padding:16px 17px;
   box-shadow:0 2px 10px rgba(69,65,55,.03);
 }
-.source-card p{font-size:14px;line-height:1.95;color:var(--ink-soft);margin:0;}
+.source-card p{font-size:calc(14px + var(--ui-font-step,0px));line-height:1.95;color:var(--ink-soft);margin:0;}
 
 /* toast */
 .toast{
   position:fixed;left:50%;bottom:38px;transform:translate(-50%,12px);
   background:var(--ink-green-deep);color:#FBF7ED;
-  padding:10px 20px;border-radius:999px;font-size:14px;
+  padding:10px 20px;border-radius:999px;font-size:calc(14px + var(--ui-font-step,0px));
   opacity:0;pointer-events:none;transition:opacity .25s ease,transform .25s ease;
   z-index:10000;box-shadow:0 10px 26px rgba(58,90,74,.25);
 }
@@ -405,10 +405,10 @@ summary{cursor:pointer;}
 .brand .brand-mark{position:relative;width:48px;height:60px;overflow:hidden;}
 .brand-mark img{position:absolute;max-width:none;left:50%;top:50%;transform:translate(-50%,-50%);mix-blend-mode:darken;}
 .brand .en{align-self:center;}
-.topbar .flow-select{min-width:0;padding:8px 14px;font-size:13px;}
-.account-name{font-size:13px;color:var(--ink-soft);max-width:140px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.topbar .flow-select{min-width:0;padding:8px 14px;font-size:calc(13px + var(--ui-font-step,0px));}
+.account-name{font-size:calc(13px + var(--ui-font-step,0px));color:var(--ink-soft);max-width:140px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .topbar-right{gap:10px;}
-.topbar-right .btn{font-size:13px;padding:8px 12px;}
+.topbar-right .btn{font-size:calc(13px + var(--ui-font-step,0px));padding:8px 12px;}
 .workspace{height:calc(100dvh - 144px);min-height:640px;}
 .sidebar{min-height:0;}
 .sidebar>.side-label,.sidebar>.new-session,.sidebar>.workbench-link,.sidebar>.sidebar-foot{flex-shrink:0;}
@@ -420,18 +420,18 @@ summary{cursor:pointer;}
 .session .t{font-weight:400;}
 .session .m{text-transform:none;}
 .sidebar-foot{padding-top:18px;}
-.placeholder-tag{margin-left:auto;font-size:11px;color:var(--ink-faint);white-space:nowrap;}
+.placeholder-tag{margin-left:auto;font-size:calc(11px + var(--ui-font-step,0px));color:var(--ink-faint);white-space:nowrap;}
 .side-foot-btn[aria-current="page"]{background:var(--card-inner);color:var(--ink-green-deep);}
 .main{min-height:0;}
 .chat-page{display:flex;flex-direction:column;min-height:0;height:100%;}
 .main-head{flex:none;margin-bottom:12px;}
 .main-title{overflow-wrap:anywhere;}
-#task-topic{font-size:28px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+#task-topic{font-size:calc(28px + var(--ui-font-step,0px));display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 .status-bar{flex:none;margin-bottom:12px;min-height:38px;padding:8px 13px;}
 .draft-card{min-height:200px;padding:18px 20px;overflow:hidden;}
 .draft-head{flex:none;margin-bottom:12px;gap:12px;}
 .welcome{margin:auto 0;padding:28px 8px;text-align:center;}
-.welcome .type-heading{font-size:30px;font-weight:400;}
+.welcome .type-heading{font-size:calc(30px + var(--ui-font-step,0px));font-weight:400;}
 .welcome .draft-body{line-height:2.1;}
 .stack{display:flex;flex-direction:column;gap:12px;}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
@@ -439,68 +439,68 @@ summary{cursor:pointer;}
 #messages:empty{display:none;}
 .draft-message{flex:none;padding:14px 0 18px;border-bottom:1px solid rgba(220,207,182,.55);min-width:0;}
 .draft-message:last-child{border-bottom:0;padding-bottom:2px;}
-.message-heading{font-size:12px;letter-spacing:.025em;color:var(--green-2);margin-bottom:10px;}
+.message-heading{font-size:calc(12px + var(--ui-font-step,0px));letter-spacing:.025em;color:var(--green-2);margin-bottom:10px;}
 .user-message{background:rgba(239,230,211,.55);border:1px solid var(--border);border-radius:14px;padding:12px 14px;}
 .user-message .message-heading{color:var(--ink-faint);}
-.draft-message .draft-body{font-size:15px;line-height:1.95;color:var(--ink);}
-.draft-message p,.draft-message details{font-size:13px;color:var(--ink-soft);}
+.draft-message .draft-body{font-size:calc(15px + var(--ui-font-step,0px));line-height:1.95;color:var(--ink);}
+.draft-message p,.draft-message details{font-size:calc(13px + var(--ui-font-step,0px));color:var(--ink-soft);}
 .draft-message .actions{margin-top:12px;}
-.draft-message .btn{font-size:13px;padding:8px 12px;line-height:1.4;white-space:normal;}
+.draft-message .btn{font-size:calc(13px + var(--ui-font-step,0px));padding:8px 12px;line-height:1.4;white-space:normal;}
 .draft-message .copy-btn{margin-top:0;}
 .preserve{white-space:pre-wrap;overflow-wrap:anywhere;}
 .draft-body a{color:var(--ink-green);text-decoration:none;border-bottom:1px solid var(--gold);border-radius:3px;padding:0 2px;}
 .draft-body a:hover{background:#EDE3CC;}
 .composer{flex:none;margin-top:12px;}
 .composer-box{padding:12px 16px 12px 18px;gap:8px;min-height:104px;}
-.composer-input{font-size:15px;min-height:42px;max-height:130px;resize:vertical;}
+.composer-input{font-size:calc(15px + var(--ui-font-step,0px));min-height:42px;max-height:130px;resize:vertical;}
 .reply-context{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-#composer-context{font-size:12px;line-height:1.7;}
-.source-entry{font-size:13px;color:var(--ink-green);}
+#composer-context{font-size:calc(12px + var(--ui-font-step,0px));line-height:1.7;}
+.source-entry{font-size:calc(13px + var(--ui-font-step,0px));color:var(--ink-green);}
 .source-entry>summary{width:fit-content;list-style:none;border:1px solid var(--border);border-radius:999px;padding:4px 11px;}
 .source-entry>summary::before{content:'＋';margin-right:4px;}
 .source-entry[open]>summary{margin-bottom:8px;background:#E8F0E5;}
 .source-entry .form-input{max-height:140px;resize:vertical;margin-top:6px;}
-.form-input{display:block;width:100%;background:var(--card-inner);border:1px solid var(--border);border-radius:14px;padding:11px 14px;color:var(--ink);font-size:15px;line-height:1.7;outline:none;}
+.form-input{display:block;width:100%;background:var(--card-inner);border:1px solid var(--border);border-radius:14px;padding:11px 14px;color:var(--ink);font-size:calc(15px + var(--ui-font-step,0px));line-height:1.7;outline:none;}
 .form-input:focus{border-color:var(--green-2);box-shadow:0 0 0 3px rgba(121,146,134,.1);}
 .form-input::placeholder{color:var(--ink-faint);}
-.selected-materials{font-size:12px;color:var(--ink-soft);overflow-wrap:anywhere;max-width:250px;max-height:42px;overflow:auto;}
+.selected-materials{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-soft);overflow-wrap:anywhere;max-width:250px;max-height:42px;overflow:auto;}
 .attachments{min-width:0;}
 .ico-btn,.send-btn{flex-shrink:0;}
-.upload-help{font-size:12px;color:var(--ink-faint);margin-top:7px;}
+.upload-help{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);margin-top:7px;}
 .upload-help summary{list-style:none;}
 .upload-help p{margin:6px 0 0;line-height:1.8;}
-.request-error{font-size:14px;color:#7A6438;background:#EDE3CC;border:1px solid rgba(192,161,101,.3);border-radius:14px;padding:10px 14px;margin:0 0 12px;max-height:100px;overflow:auto;flex:none;}
+.request-error{font-size:calc(14px + var(--ui-font-step,0px));color:#7A6438;background:#EDE3CC;border:1px solid rgba(192,161,101,.3);border-radius:14px;padding:10px 14px;margin:0 0 12px;max-height:100px;overflow:auto;flex:none;}
 .aside{display:block;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border) transparent;}
 #run-materials{gap:12px;}
-#run-materials>p{margin:0;font-size:14px;color:var(--ink-soft);line-height:1.95;transition:background .18s ease,border-color .18s ease;}
+#run-materials>p{margin:0;font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:1.95;transition:background .18s ease,border-color .18s ease;}
 #run-materials>p.citation-active,#run-materials>p:target{background:#EDE3CC;border-color:var(--gold);box-shadow:0 0 0 2px rgba(192,161,101,.2);scroll-margin-top:14px;}
 .sidebar-empty p+p{margin-top:12px;}
 #outline-history{margin-top:16px;}
-#outline-history-versions>details{border-top:1px solid var(--border);padding-top:10px;font-size:14px;color:var(--ink-green);}
-#outline-history .history-note{font-size:12px;color:var(--ink-faint);margin:10px 0;}
+#outline-history-versions>details{border-top:1px solid var(--border);padding-top:10px;font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-green);}
+#outline-history .history-note{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);margin:10px 0;}
 .placeholder-page{padding-top:6px;}
 .placeholder-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:24px;}
 .placeholder-grid .source-card{min-height:120px;}
 .roadmap{margin-top:24px;}
-.roadmap ol{padding-left:18px;font-size:14px;color:var(--ink-soft);line-height:2.8;}
-.roadmap li span{margin-left:12px;font-size:12px;color:var(--ink-faint);}
+.roadmap ol{padding-left:18px;font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:2.8;}
+.roadmap li span{margin-left:12px;font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);}
 .auth-card{width:440px;max-width:calc(100% - 40px);margin:54px auto 64px;padding:32px;}
-.auth-card .main-title{font-size:30px;}
-.auth-intro{font-size:14px;color:var(--ink-soft);margin:14px 0 22px;}
-.auth-card label{font-size:14px;color:var(--ink-soft);}
+.auth-card .main-title{font-size:calc(30px + var(--ui-font-step,0px));}
+.auth-intro{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);margin:14px 0 22px;}
+.auth-card label{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);}
 .auth-card .form-input{margin-top:7px;}
 .auth-actions{margin-top:10px;}
 .auth-actions .btn{flex:1;justify-content:center;padding:12px 18px;}
-.auth-status{font-size:14px;color:var(--ink-green);}
+.auth-status{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-green);}
 .auth-status:empty{display:none;}
-.auth-divider{display:flex;align-items:center;gap:12px;color:var(--ink-faint);font-size:13px;margin:22px 0;}
+.auth-divider{display:flex;align-items:center;gap:12px;color:var(--ink-faint);font-size:calc(13px + var(--ui-font-step,0px));margin:22px 0;}
 .auth-divider::before,.auth-divider::after{content:'';height:1px;flex:1;background:var(--border);}
 .guest-enter{width:100%;justify-content:center;padding:12px 18px;}
-.auth-note{font-size:12px;color:var(--ink-faint);line-height:1.9;margin:18px 0 0;}
+.auth-note{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);line-height:1.9;margin:18px 0 0;}
 #auth-cancel{margin-top:16px;}
-.loading-state{text-align:center;padding:100px 20px;color:var(--ink-soft);font-size:15px;}
-.app-footer{display:flex;justify-content:space-between;color:var(--ink-faint);font-family:var(--font-serif);font-size:12px;letter-spacing:.12em;padding:0 6px;}
-.app-footer span{font-family:var(--font-en);font-size:15px;}
+.loading-state{text-align:center;padding:100px 20px;color:var(--ink-soft);font-size:calc(15px + var(--ui-font-step,0px));}
+.app-footer{display:flex;justify-content:space-between;color:var(--ink-faint);font-family:var(--font-serif);font-size:calc(12px + var(--ui-font-step,0px));letter-spacing:.12em;padding:0 6px;}
+.app-footer span{font-family:var(--font-en);font-size:calc(15px + var(--ui-font-step,0px));}
 @media(max-width:1120px){
   .app-stage{padding:20px 16px;}
   .workspace{height:calc(100dvh - 124px);}
@@ -526,13 +526,13 @@ summary{cursor:pointer;}
   .app-shell{border-radius:18px;}
   .topbar{height:auto;min-height:76px;padding:10px 14px;gap:8px;flex-wrap:wrap;}
   .brand{gap:6px;}
-  .brand .en{font-size:15px;}
-  .brand .cn{font-size:21px;}
+  .brand .en{font-size:calc(15px + var(--ui-font-step,0px));}
+  .brand .cn{font-size:calc(21px + var(--ui-font-step,0px));}
   .brand .brand-mark{width:32px;height:48px;}
   .brand-mark img{width:80px;height:80px;}
   .topbar-right{gap:6px;margin-left:auto;}
-  .topbar-right .btn{font-size:12px;padding:8px 9px;}
-  .avatar{width:28px;height:28px;font-size:15px;}
+  .topbar-right .btn{font-size:calc(12px + var(--ui-font-step,0px));padding:8px 9px;}
+  .avatar{width:28px;height:28px;font-size:calc(15px + var(--ui-font-step,0px));}
   .workspace{display:flex;flex-direction:column;}
   .sidebar{display:flex;width:100%;padding:16px;border-right:0;border-bottom:1px solid var(--border);}
   .sidebar>.side-label{display:none;}
@@ -540,17 +540,17 @@ summary{cursor:pointer;}
   .session-drawer{margin-top:12px;max-height:176px;}
   .session-list{max-height:none;min-height:0;margin-top:10px;}
   .sidebar-foot{flex-direction:row;flex-wrap:wrap;gap:4px;padding-top:10px;}
-  .sidebar-foot .side-foot-btn{width:auto;font-size:13px;gap:5px;padding:6px;}
-  .placeholder-tag{font-size:10px;}
+  .sidebar-foot .side-foot-btn{width:auto;font-size:calc(13px + var(--ui-font-step,0px));gap:5px;padding:6px;}
+  .placeholder-tag{font-size:calc(10px + var(--ui-font-step,0px));}
   .workbench-link{padding:7px 8px;}
   .main{padding:20px 16px;min-height:600px;}
   .chat-page{min-height:560px;}
   .draft-card{padding:14px;min-height:260px;}
-  .readonly{font-size:11px;}
+  .readonly{font-size:calc(11px + var(--ui-font-step,0px));}
   .aside{padding:20px 16px;width:100%;max-height:420px;}
   .placeholder-grid{grid-template-columns:1fr;}
   .auth-card{margin:28px auto 40px;padding:24px;}
-  .welcome .type-heading{font-size:26px;}
+  .welcome .type-heading{font-size:calc(26px + var(--ui-font-step,0px));}
   .selected-materials{max-width:150px;}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important;}}
@@ -581,7 +581,7 @@ body{overflow:hidden;}
 .loading-state{grid-column:1 / -1;grid-row:1;align-self:center;}
 @media(max-width:1120px){
   :root{--sidebar-width:180px;--reference-width:240px;}
-  .brand .en{font-size:14px;}
+  .brand .en{font-size:calc(14px + var(--ui-font-step,0px));}
   .app-shell>.brand{gap:6px;padding:0 8px;}
   .brand .brand-mark{width:36px;}
 }
@@ -620,8 +620,8 @@ body{overflow:hidden;}
   text-align:left;transition:background .18s ease;
 }
 .account-trigger:hover,.account-trigger[aria-expanded="true"]{background:var(--card);}
-.account-trigger .avatar{width:32px;height:32px;font-size:16px;flex:none;}
-.account-trigger .account-name{display:block;min-width:0;max-width:none;font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.account-trigger .avatar{width:32px;height:32px;font-size:calc(16px + var(--ui-font-step,0px));flex:none;}
+.account-trigger .account-name{display:block;min-width:0;max-width:none;font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .account-more{display:flex;align-items:center;justify-content:center;margin-left:auto;color:var(--ink-soft);flex:none;}
 .account-more svg{width:20px;height:20px;}
 .account-menu{
@@ -633,7 +633,7 @@ body{overflow:hidden;}
 .account-menu::backdrop{background:transparent;}
 .account-menu .menu-item{
   display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:9px;
-  background:transparent;color:var(--ink);padding:11px 12px;font-size:14px;text-align:left;line-height:1.5;
+  background:transparent;color:var(--ink);padding:11px 12px;font-size:calc(14px + var(--ui-font-step,0px));text-align:left;line-height:1.5;
 }
 .account-menu .menu-item:not(:disabled):hover,.account-menu .menu-item:focus-visible{background:#E8F0E5;color:var(--ink-green);}
 .account-menu .menu-item:focus-visible{outline:2px solid var(--green-2);outline-offset:-2px;}
@@ -675,7 +675,7 @@ body{overflow:hidden;}
 #current-requirements{max-height:80px;overflow:auto;}
 /* Baidu trending topics: one clickable row per entry, with a quiet source arrow. */
 .baidu-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 4px;}
-.baidu-head .btn{flex:none;padding:6px 12px;font-size:13px;}
+.baidu-head .btn{flex:none;padding:6px 12px;font-size:calc(13px + var(--ui-font-step,0px));}
 .baidu-trend-status{margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--border);}
 .baidu-trend-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;}
 .baidu-trend-list:empty{display:none;}
@@ -684,7 +684,7 @@ body{overflow:hidden;}
 .baidu-trend-badge{
   width:22px;height:22px;flex:none;border-radius:7px;
   display:inline-flex;align-items:center;justify-content:center;
-  font-family:var(--font-en);font-size:12px;
+  font-family:var(--font-en);font-size:calc(12px + var(--ui-font-step,0px));
   background:#E8F0E5;color:var(--ink-soft);
 }
 .baidu-trend-row:nth-child(-n+3) .baidu-trend-badge{background:var(--ink-green);color:#FBF7ED;box-shadow:0 2px 6px rgba(79,110,92,.18);}
@@ -699,7 +699,7 @@ body{overflow:hidden;}
 .baidu-trend-link{
   flex:none;width:24px;height:24px;border-radius:8px;
   display:inline-flex;align-items:center;justify-content:center;
-  color:var(--green-2);font-size:17px;line-height:1;text-decoration:none;
+  color:var(--green-2);font-size:calc(17px + var(--ui-font-step,0px));line-height:1;text-decoration:none;
   transition:background .18s ease,color .18s ease;
 }
 .baidu-trend-link:hover{background:#E8F0E5;color:var(--ink-green);}
@@ -732,18 +732,18 @@ body{overflow:hidden;}
 .brand .brand-mark{width:30px;height:46px;flex:none;}
 .brand-mark img{width:72px;height:72px;}
 .brand-wordmark{display:flex;align-items:flex-end;gap:4px;min-width:0;}
-.brand-wordmark .cn{font-size:28px;letter-spacing:.06em;line-height:1;}
-.brand-wordmark .en{align-self:flex-end;font-size:13px;letter-spacing:.02em;line-height:1;margin-bottom:1px;}
+.brand-wordmark .cn{font-size:calc(28px + var(--ui-font-step,0px));letter-spacing:.06em;line-height:1;}
+.brand-wordmark .en{align-self:flex-end;font-size:calc(13px + var(--ui-font-step,0px));letter-spacing:.02em;line-height:1;margin-bottom:1px;}
 .brand-tools{display:flex;gap:0;margin-left:auto;flex:none;}
 .brand-tools .ico-btn{width:36px;height:40px;}
 .brand-tools svg,.expand-sidebar svg{width:26px;height:26px;}
 .app-shell:has(#workspace[hidden]) .brand-tools{display:none;}
 .conversation-search{margin-top:12px;flex:none;}
 .search-input-wrap{position:relative;}
-#conversation-query{padding:9px 32px 9px 12px;font-size:14px;border-radius:12px;}
+#conversation-query{padding:9px 32px 9px 12px;font-size:calc(14px + var(--ui-font-step,0px));border-radius:12px;}
 #conversation-query::-webkit-search-cancel-button{display:none;}
-#close-search{position:absolute;right:3px;top:4px;width:28px;height:28px;font-size:20px;}
-.search-status{font-size:12px;color:var(--ink-faint);margin:6px 2px 0;}
+#close-search{position:absolute;right:3px;top:4px;width:28px;height:28px;font-size:calc(20px + var(--ui-font-step,0px));}
+.search-status{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);margin:6px 2px 0;}
 .search-status:empty{display:none;}
 .sidebar-resizer{position:absolute;top:0;bottom:0;left:calc(var(--sidebar-width) - 3px);width:6px;z-index:4;cursor:col-resize;touch-action:none;}
 .sidebar-resizer::after{content:'';position:absolute;left:2px;top:0;bottom:0;width:2px;background:transparent;transition:background .18s ease;}
@@ -790,12 +790,12 @@ body{overflow:hidden;}
 @media(hover:none),(pointer:coarse){.conversation-more{opacity:1;pointer-events:auto;}}
 .conversation-menu{width:156px;}
 .conversation-menu .delete-action{color:#7A6438;}
-.conversation-feedback{font-size:13px;color:#7A6438;line-height:1.7;margin:8px 2px 0;flex:none;}
+.conversation-feedback{font-size:calc(13px + var(--ui-font-step,0px));color:#7A6438;line-height:1.7;margin:8px 2px 0;flex:none;}
 .conversation-feedback:empty{display:none;}
 .conversation-dialog{width:400px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);padding:26px;background:var(--paper);color:var(--ink);border:1px solid var(--border);border-radius:var(--radius-card);box-shadow:0 18px 50px rgba(69,65,55,.15);}
 .conversation-dialog::backdrop{background:rgba(69,65,55,.18);}
-.conversation-dialog h2{font-family:var(--font-cn-title);font-weight:400;font-size:26px;color:var(--ink-green-deep);margin:0 0 12px;}
-.conversation-dialog p,.conversation-dialog label{font-size:14px;color:var(--ink-soft);line-height:1.9;}
+.conversation-dialog h2{font-family:var(--font-cn-title);font-weight:400;font-size:calc(26px + var(--ui-font-step,0px));color:var(--ink-green-deep);margin:0 0 12px;}
+.conversation-dialog p,.conversation-dialog label{font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:1.9;}
 .conversation-dialog .form-input{margin-top:8px;}
 .conversation-dialog .actions{justify-content:flex-end;margin-top:22px;}
 .conversation-dialog .dialog-error{color:#7A6438;white-space:pre-wrap;}
@@ -808,7 +808,7 @@ body{overflow:hidden;}
 .brand-mark img{width:64px;height:64px;}
 
 /* Quiet, content-sized bubbles and an icon-only copy action. */
-body{font-size:18px;}
+body{font-size:calc(18px + var(--ui-font-step,0px));}
 .app-shell>.brand{gap:6px;padding-left:10px;padding-right:10px;}
 .draft-message,.draft-message:last-child{width:fit-content;border:0;box-shadow:none;}
 .user-message{background:rgba(239,230,211,.45);}
@@ -827,29 +827,40 @@ body{font-size:18px;}
 .settings-dialog{width:760px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 32px);padding:26px;background:var(--paper);color:var(--ink);border:1px solid var(--border);border-radius:var(--radius-card);box-shadow:0 18px 50px rgba(69,65,55,.15);}
 .settings-dialog::backdrop{background:rgba(69,65,55,.18);}
 .settings-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px;}
-.settings-head h2{font:26px var(--font-cn-title);color:var(--ink-green-deep);margin:0;}
+.settings-head h2{font:calc(26px + var(--ui-font-step,0px)) var(--font-cn-title);color:var(--ink-green-deep);margin:0;}
 .settings-body{display:grid;grid-template-columns:120px minmax(0,1fr);gap:24px;}
 .settings-nav{border-right:1px solid var(--border);padding-right:16px;}
-.settings-nav span{display:block;padding:9px 10px;border-radius:10px;background:#E8F0E5;color:var(--ink-green);font-size:16px;}
+.settings-nav button{display:block;padding:9px 10px;width:100%;text-align:left;border:0;border-radius:10px;background:transparent;color:var(--ink-soft);font-size:calc(16px + var(--ui-font-step,0px));margin-bottom:6px;}
 .settings-section{min-width:0;}
-.settings-section h3{font:20px var(--font-cn-title);color:var(--ink-green-deep);margin:0 0 12px;}
-.settings-note{font-size:14px;line-height:1.9;color:var(--ink-soft);}
-.memory-toggle{display:flex;align-items:center;gap:8px;font-size:16px;}
+.settings-section h3{font:calc(20px + var(--ui-font-step,0px)) var(--font-cn-title);color:var(--ink-green-deep);margin:0 0 12px;}
+.settings-note{font-size:calc(14px + var(--ui-font-step,0px));line-height:1.9;color:var(--ink-soft);}
+.memory-toggle{display:flex;align-items:center;gap:8px;font-size:calc(16px + var(--ui-font-step,0px));}
 .long-term-form{margin:18px 0;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--card-inner);}
 .memory-field-row{display:flex;gap:12px;flex-wrap:wrap;}
-.long-term-form label{display:block;font-size:15px;color:var(--ink-soft);margin-bottom:10px;}
+.long-term-form label{display:block;font-size:calc(15px + var(--ui-font-step,0px));color:var(--ink-soft);margin-bottom:10px;}
 .long-term-form .form-input{margin-top:5px;}
 .memory-field-row label{flex:1;min-width:100px;}
 .long-term-form textarea{resize:vertical;max-height:160px;}
 .memory-entry{border-top:1px solid var(--border);padding:14px 0;}
-.memory-entry strong{font-size:17px;color:var(--ink);}
-.memory-entry p{font-size:16px;margin:7px 0;line-height:1.9;}
-.memory-entry .memory-meta{font-size:13px;color:var(--ink-faint);}
-.memory-entry .actions .btn{font-size:14px;padding:7px 12px;}
-.memory-delete-confirm{padding:10px 0;color:#7A6438;font-size:14px;}
-.memory-list-status{font-size:15px;color:var(--ink-green);white-space:pre-wrap;}
-.memory-delete-source{display:flex;align-items:flex-start;gap:8px;margin-top:14px;font-size:14px!important;}
-@media(max-width:600px){.settings-dialog{padding:18px;}.settings-body{grid-template-columns:minmax(0,1fr);gap:14px;}.settings-nav{border-right:0;border-bottom:1px solid var(--border);padding:0 0 12px;}.settings-nav span{display:inline-block;}}
+.memory-entry strong{font-size:calc(17px + var(--ui-font-step,0px));color:var(--ink);}
+.memory-entry p{font-size:calc(16px + var(--ui-font-step,0px));margin:7px 0;line-height:1.9;}
+.memory-entry .memory-meta{font-size:calc(13px + var(--ui-font-step,0px));color:var(--ink-faint);}
+.memory-entry .actions .btn{font-size:calc(14px + var(--ui-font-step,0px));padding:7px 12px;}
+.memory-delete-confirm{padding:10px 0;color:#7A6438;font-size:calc(14px + var(--ui-font-step,0px));}
+.memory-list-status{font-size:calc(15px + var(--ui-font-step,0px));color:var(--ink-green);white-space:pre-wrap;}
+.memory-delete-source{display:flex;align-items:flex-start;gap:8px;margin-top:14px;font-size:calc(14px + var(--ui-font-step,0px))!important;}
+@media(max-width:600px){.settings-dialog{padding:18px;}.settings-body{grid-template-columns:minmax(0,1fr);gap:14px;}.settings-nav{border-right:0;border-bottom:1px solid var(--border);padding:0 0 12px;}.settings-nav{display:flex;gap:6px;flex-wrap:wrap;}.settings-nav button{width:auto;}}
+
+
+.settings-nav button[aria-current="page"],.settings-nav button:hover{background:#E8F0E5;color:var(--ink-green);}
+.settings-content{min-width:0;}
+.settings-form{margin-top:16px;}
+.settings-form label:not(.memory-toggle){display:block;font-size:calc(15px + var(--ui-font-step,0px));color:var(--ink-soft);margin:14px 0;}
+.settings-form .form-input{margin-top:7px;}
+.settings-form h4{font-size:calc(18px + var(--ui-font-step,0px));font-weight:500;margin:0 0 14px;color:var(--ink-green-deep);}
+#password-form{border-top:1px solid var(--border);padding-top:22px;margin-top:24px;}
+#settings-feedback:empty,.memory-list-status:empty{display:none;}
+.send-key-hint{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);margin:4px 4px 8px;}
 
 </style>
 </head>
@@ -962,6 +973,7 @@ body{font-size:18px;}
                 <button id="submit" class="send-btn" type="submit" aria-label="发送" title="发送 · Ctrl / ⌘ + Enter"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 18.2V5.8M7.4 10.5 12 5.5l4.6 5" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="submit-label" class="sr-only">发送</span></button>
               </div>
             </div>
+            <p id="send-key-hint" class="send-key-hint">Ctrl / ⌘ + Enter 发送，Enter 换行</p>
             <details class="upload-help"><summary>TXT / DOCX · 测试版材料上限1,200字</summary><p>原文与全部附件合计最多1,200个非空白字符，包含标点。单文件最多2 MiB，每次上传最多8 MiB。TXT请使用UTF-8编码；DOCX提取正文及普通表格文字，图片文字与复杂排版暂不处理。</p></details>
           </form>
         </section>
@@ -1024,8 +1036,35 @@ body{font-size:18px;}
 <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
   <header class="settings-head"><h2 id="settings-title">设置</h2><button id="close-settings" class="ico-btn" type="button" aria-label="关闭设置">×</button></header>
   <div class="settings-body">
-    <nav class="settings-nav" aria-label="设置分类"><span aria-current="page">长期记忆</span></nav>
-    <section class="settings-section" aria-labelledby="long-term-title">
+    <nav class="settings-nav" aria-label="设置分类">
+      <button type="button" data-settings-page="general" aria-current="page">通用</button>
+      <button type="button" data-settings-page="conversation">对话</button>
+      <button type="button" data-settings-page="memory">长期记忆</button>
+      <button type="button" data-settings-page="account">账号</button>
+    </nav>
+    <div class="settings-content">
+    <p id="settings-feedback" class="memory-list-status" role="status"></p>    <section id="settings-general" class="settings-section" data-settings-panel="general" aria-labelledby="general-title">
+      <h3 id="general-title">通用</h3>
+      <form id="general-settings-form" class="settings-form">
+        <label for="setting-font-size">字号<select id="setting-font-size" class="form-input"><option value="16">较小</option><option value="18">标准（当前默认）</option><option value="20">较大</option></select></label>
+        <label for="setting-send-key">发送方式<select id="setting-send-key" class="form-input"><option value="ctrl_enter">Ctrl / ⌘ + Enter 发送，Enter 换行</option><option value="enter">Enter 发送，Shift + Enter 换行</option></select></label>
+        <p class="settings-note">保存后立即生效，刷新或重新登录后仍保留。这里只调整界面，不改变写作风格。</p>
+        <p id="general-settings-status" class="memory-list-status" role="status"></p>
+        <div class="actions"><button id="save-general" class="btn btn-solid" type="submit">保存设置</button><button id="reset-general" class="btn btn-outline" type="button">恢复通用默认值</button></div>
+      </form>
+    </section>
+    <section id="settings-conversation" class="settings-section" data-settings-panel="conversation" aria-labelledby="defaults-title" hidden>
+      <h3 id="defaults-title">对话</h3>
+      <form id="default-context-form" class="settings-form">
+        <label class="memory-toggle"><input id="default-context-enabled" type="checkbox">新对话默认使用近期上下文</label>
+        <label for="default-context-turns">默认参考轮数<select id="default-context-turns" class="form-input"></select></label>
+        <p class="settings-note">只影响之后新建的对话。已有对话保留原设置，可在输入框上方单独调整。关闭近期上下文与关闭长期记忆相互独立。</p>
+        <p id="default-context-status" class="memory-list-status" role="status"></p>
+        <div class="actions"><button id="save-defaults" class="btn btn-solid" type="submit">保存默认设置</button><button id="reset-defaults" class="btn btn-outline" type="button">恢复对话默认值</button></div>
+      </form>
+    </section>
+
+    <section id="settings-memory" class="settings-section" data-settings-panel="memory" aria-labelledby="long-term-title" hidden>
       <h3 id="long-term-title">长期记忆</h3>
       <label class="memory-toggle"><input id="long-term-enabled" type="checkbox" checked>在回复中使用长期记忆</label>
       <p class="settings-note">关闭后保留已有条目，后续回复停止使用。这里与单条对话的“近期对话轮数”相互独立。记忆仅属于当前身份，新对话可按需使用；本轮明确要求始终优先。</p>
@@ -1043,6 +1082,31 @@ body{font-size:18px;}
       <p class="settings-note">相同类型、范围和名称会更新已有条目。最多保存100条，每次回复只选取相关的少量条目。</p>
       <div id="long-term-list" aria-label="已保存的长期记忆"></div>
     </section>
+    <section id="settings-account" class="settings-section" data-settings-panel="account" aria-labelledby="account-settings-title" hidden>
+      <h3 id="account-settings-title">账号</h3>
+      <p id="account-identity" class="settings-note"></p>
+      <div id="settings-guest-account" hidden><p class="settings-note">游客的对话和设置独立保存；注册后继续保留。登录其他账号会使用该账号自己的数据。</p><button id="settings-login" class="btn btn-solid" type="button">登录／注册</button></div>
+      <div id="settings-user-account">
+        <form id="nickname-form" class="settings-form">
+          <label for="account-nickname">昵称<input id="account-nickname" class="form-input" maxlength="32" autocomplete="nickname" placeholder="留空则显示登录用户名"></label>
+          <p class="settings-note">仅改变显示名称，登录用户名和数据归属保持原样。</p>
+          <p id="nickname-status" class="memory-list-status" role="status"></p>
+          <button id="save-nickname" class="btn btn-solid" type="submit">保存昵称</button>
+        </form>
+        <form id="password-form" class="settings-form">
+          <h4>修改密码</h4>
+          <input id="password-username" class="sr-only" autocomplete="username" tabindex="-1" readonly aria-label="登录用户名">
+          <label for="current-password">当前密码<input id="current-password" class="form-input" type="password" autocomplete="current-password" required maxlength="256"></label>
+          <label for="new-password">新密码<input id="new-password" class="form-input" type="password" autocomplete="new-password" required minlength="6" maxlength="256"></label>
+          <label for="confirm-password">确认新密码<input id="confirm-password" class="form-input" type="password" autocomplete="new-password" required minlength="6" maxlength="256"></label>
+          <p class="settings-note">密码至少6个字符，最多256字节。修改成功后当前页面保持登录，其他设备上的登录会失效。</p>
+          <p id="password-status" class="memory-list-status" role="status"></p>
+          <button id="save-password" class="btn btn-solid" type="submit">修改密码</button>
+        </form>
+      </div>
+    </section>
+
+    </div>
   </div>
 </dialog>
 
@@ -1162,12 +1226,94 @@ let identity = null;
 let authEpoch = 0;
 let privateRequests = new AbortController();
 let authenticating = false;
+const defaultPreferences=()=>({font_size:18,send_key:'ctrl_enter',context_enabled:true,recent_turns:6});
+let userPreferences=defaultPreferences(),preferencesLoaded=false;
+function applyUserPreferences(settings){
+    userPreferences={...settings};
+    document.documentElement.style.setProperty('--ui-font-step',(settings.font_size-18)+'px');
+    const hint=settings.send_key==='enter'?'Enter 发送，Shift + Enter 换行':'Ctrl / ⌘ + Enter 发送，Enter 换行';
+    byId('send-key-hint').textContent=hint;syncComposer();
+}
+function fillPreferenceForms(){
+    byId('setting-font-size').value=String(userPreferences.font_size);byId('setting-send-key').value=userPreferences.send_key;
+    byId('default-context-enabled').checked=userPreferences.context_enabled;byId('default-context-turns').value=String(userPreferences.recent_turns);
+}
+function fillAccountSettings(){
+    if(!identity)return;
+    const guest=identity.role==='guest';
+    byId('account-identity').textContent=guest?'当前身份：游客':'登录用户名：'+identity.username;
+    byId('settings-guest-account').hidden=!guest;byId('settings-user-account').hidden=guest;
+    byId('account-nickname').value=identity.nickname||'';byId('password-username').value=identity.username;
+}
+async function loadAccountSettings(version){
+    const response=await apiFetch('/api/auth/session');if(!response.ok)throw new Error('账号信息读取失败，请重试。');
+    const data=await response.json();if(version!==settingsVersion||!identity)return;
+    if(data.user?.id!==identity.id){identity=null;clearPrivateView();showAuth('身份已变更，请重新登录。');throw new Error('身份已变更。');}
+    identity=data.user;showWorkspace();fillAccountSettings();
+}
+function selectSettingsPage(page){
+    if(!['general','conversation','memory','account'].includes(page))page='general';
+    for(const button of document.querySelectorAll('[data-settings-page]'))button.setAttribute('aria-current',button.dataset.settingsPage===page?'page':'false');
+    for(const panel of document.querySelectorAll('[data-settings-panel]'))panel.hidden=panel.dataset.settingsPanel!==page;
+    byId('settings-dialog').scrollTop=0;
+}
+async function loadUserPreferences(version=null){
+    const epoch=authEpoch;
+    const response=await apiFetch('/api/preferences',{signal:AbortSignal.timeout(8000)});if(!response.ok)throw new Error(await response.text());
+    const data=await response.json();if(epoch!==authEpoch||(version!==null&&version!==settingsVersion)||!identity)return false;
+    preferencesLoaded=true;applyUserPreferences(data);fillPreferenceForms();return true;
+}
+function clearBasicSettings(){
+    preferencesLoaded=false;applyUserPreferences(defaultPreferences());fillPreferenceForms();
+    byId('nickname-form').reset();byId('password-form').reset();byId('password-username').value='';byId('account-identity').textContent='';
+    for(const id of ['settings-feedback','general-settings-status','default-context-status','nickname-status','password-status'])byId(id).textContent='';
+    selectSettingsPage('general');
+}
+async function runSettingsAction(statusID,action){
+    if(settingsBusy)return;const version=settingsVersion;setMemorySettingsBusy(true);byId(statusID).textContent='正在保存…';
+    try{await action(version);}
+    catch(error){if(version===settingsVersion)byId(statusID).textContent=error.message||'保存未完成，请重试。';}
+    finally{if(version===settingsVersion)setMemorySettingsBusy(false);}
+}
+async function saveUserPreferences(changes,statusID){
+    if(!preferencesLoaded)return;
+    await runSettingsAction(statusID,async version=>{
+        const response=await apiFetch('/api/preferences',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...userPreferences,...changes})});
+        if(version!==settingsVersion)return;if(!response.ok)throw new Error(await response.text());
+        const data=await response.json();if(version!==settingsVersion)return;applyUserPreferences(data);fillPreferenceForms();byId(statusID).textContent='设置已保存。';
+    });
+}
+for(let turns=1;turns<=12;turns++){const option=document.createElement('option');option.value=String(turns);option.textContent=turns+'轮';byId('default-context-turns').append(option);}
+for(const button of document.querySelectorAll('[data-settings-page]'))button.addEventListener('click',()=>selectSettingsPage(button.dataset.settingsPage));
+byId('general-settings-form').addEventListener('submit',event=>{event.preventDefault();saveUserPreferences({font_size:Number(byId('setting-font-size').value),send_key:byId('setting-send-key').value},'general-settings-status');});
+byId('reset-general').addEventListener('click',()=>saveUserPreferences({font_size:18,send_key:'ctrl_enter'},'general-settings-status'));
+byId('default-context-form').addEventListener('submit',event=>{event.preventDefault();saveUserPreferences({context_enabled:byId('default-context-enabled').checked,recent_turns:Number(byId('default-context-turns').value)},'default-context-status');});
+byId('reset-defaults').addEventListener('click',()=>saveUserPreferences({context_enabled:true,recent_turns:6},'default-context-status'));
+byId('nickname-form').addEventListener('submit',event=>{
+    event.preventDefault();runSettingsAction('nickname-status',async version=>{
+        const response=await apiFetch('/api/auth/profile',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({nickname:byId('account-nickname').value})});
+        if(version!==settingsVersion)return;if(!response.ok)throw new Error(await response.text());
+        const data=await response.json();if(version!==settingsVersion)return;identity=data.user;showWorkspace();fillAccountSettings();byId('nickname-status').textContent='昵称已保存。';
+    });
+});
+byId('password-form').addEventListener('submit',event=>{
+    event.preventDefault();if(byId('new-password').value!==byId('confirm-password').value){byId('password-status').textContent='两次新密码不一致。';return;}
+    runSettingsAction('password-status',async version=>{
+        const payload={current_password:byId('current-password').value,new_password:byId('new-password').value};
+        const response=await apiFetch('/api/auth/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        if(version!==settingsVersion)return;if(!response.ok)throw new Error(await response.text());
+        const data=await response.json();if(version!==settingsVersion)return;identity=data.user;byId('password-form').reset();fillAccountSettings();byId('password-status').textContent='密码已修改，当前页面保持登录。';
+    });
+});
+byId('settings-login').addEventListener('click',()=>{byId('settings-dialog').close();showAuth();});
+
 let settingsVersion=0,settingsEntries=[],editingMemoryID=null,settingsBusy=false,savedMemoryEnabled=true;
 function resetMemoryEditor(){
     editingMemoryID=null;byId('long-term-form').reset();byId('save-long-term').textContent='添加记忆';byId('cancel-long-term-edit').hidden=true;
 }
 function clearLongTermSettings(){
     settingsVersion++;settingsEntries=[];settingsBusy=false;savedMemoryEnabled=true;
+    clearBasicSettings();
     if(byId('settings-dialog').open)byId('settings-dialog').close();
     resetMemoryEditor();byId('long-term-list').replaceChildren();byId('long-term-status').textContent='';byId('long-term-enabled').checked=true;
     setMemorySettingsBusy(false);
@@ -1175,19 +1321,25 @@ function clearLongTermSettings(){
 function setMemorySettingsBusy(busy){
     settingsBusy=busy;
     for(const el of byId('settings-dialog').querySelectorAll('input,textarea,select,button'))if(el.id!=='close-settings')el.disabled=busy;
+    for(const id of ['save-general','reset-general','save-defaults','reset-defaults'])byId(id).disabled=busy||!preferencesLoaded;
 }
 async function loadLongTermSettings(version=settingsVersion){
     const response=await apiFetch('/api/user-memory');if(!response.ok)throw new Error(await response.text());
     const data=await response.json();if(version!==settingsVersion||!identity)return false;
     settingsEntries=data.entries;savedMemoryEnabled=data.enabled;byId('long-term-enabled').checked=data.enabled;renderLongTermEntries();return true;
 }
-async function openLongTermSettings(){
+async function openLongTermSettings(page='general'){
     if(!identity)return;closeAccountMenu();closeConversationMenu();
-    const version=++settingsVersion;resetMemoryEditor();byId('long-term-list').replaceChildren();byId('long-term-status').textContent='正在读取长期记忆…';
+    const version=++settingsVersion;selectSettingsPage(page);fillAccountSettings();byId('password-form').reset();fillAccountSettings();byId('settings-feedback').textContent='';
+    for(const id of ['general-settings-status','default-context-status','nickname-status','password-status'])byId(id).textContent='';
+    resetMemoryEditor();byId('long-term-list').replaceChildren();byId('long-term-status').textContent='正在读取长期记忆…';
     if(!byId('settings-dialog').open)byId('settings-dialog').showModal();setMemorySettingsBusy(true);
-    try{if(await loadLongTermSettings(version))byId('long-term-status').textContent='';}
-    catch(error){if(version===settingsVersion)byId('long-term-status').textContent=error.message;}
-    finally{if(version===settingsVersion)setMemorySettingsBusy(false);}
+    try{
+        const results=await Promise.allSettled([loadLongTermSettings(version),loadUserPreferences(version),loadAccountSettings(version)]);
+        if(version!==settingsVersion)return;
+        byId('long-term-status').textContent=results[0].status==='rejected'?results[0].reason.message:'';
+        byId('settings-feedback').textContent=results.slice(1).filter(r=>r.status==='rejected').map(r=>r.reason.message).join('\n');
+    }finally{if(version===settingsVersion)setMemorySettingsBusy(false);}
 }
 async function changeLongTermMemory(path,options,success){
     if(settingsBusy)return;const version=settingsVersion;setMemorySettingsBusy(true);byId('long-term-status').textContent='正在保存…';
@@ -1226,9 +1378,9 @@ function renderLongTermEntries(){
         row.append(key,value,meta,actions);list.append(row);
     }
 }
-byId('open-settings').addEventListener('click',openLongTermSettings);
+byId('open-settings').addEventListener('click',()=>openLongTermSettings('general'));
 byId('close-settings').addEventListener('click',()=>byId('settings-dialog').close());
-byId('settings-dialog').addEventListener('close',()=>{settingsVersion++;});
+byId('settings-dialog').addEventListener('close',()=>{settingsVersion++;byId('password-form').reset();});
 byId('cancel-long-term-edit').addEventListener('click',resetMemoryEditor);
 byId('long-term-enabled').addEventListener('change',()=>changeLongTermMemory('/api/user-memory/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:byId('long-term-enabled').checked})},'长期记忆使用设置已保存。'));
 byId('long-term-form').addEventListener('submit',event=>{
@@ -1451,8 +1603,9 @@ function showWorkspace() {
     byId('auth-panel').hidden = true;
     byId('workspace').hidden = false;
     byId('account-logout').hidden = false;
-    byId('account-avatar').textContent = identity.role === 'guest' ? '客' : Array.from(identity.username)[0].toUpperCase();
-    byId('account-name').textContent = identity.role === 'guest' ? '游客' : identity.username;
+    const displayName=identity.nickname||(identity.role==='guest'?'游客':identity.username);
+    byId('account-avatar').textContent=Array.from(displayName)[0].toUpperCase();
+    byId('account-name').textContent=displayName;
     byId('account-open').textContent = identity.role === 'guest' ? '登录／注册' : '切换账号';
     syncComposer();
     focusMobileChat();
@@ -1497,6 +1650,7 @@ async function apiFetch(url, options = {}) {
 }
 async function enterWorkspace(user, savedConversation = null, savedRun = null) {
     identity=user; clearPrivateView(); showWorkspace();
+    try{await loadUserPreferences();}catch{byId('settings-feedback').textContent='个人设置读取失败，可打开设置重试。';}
     if (!savedConversation && savedRun) {
         const response=await apiFetch(`/api/runs/${encodeURIComponent(savedRun)}`);
         if(response.ok) savedConversation=(await response.json()).conversation_id;
@@ -1592,7 +1746,7 @@ function syncComposer() {
     const submitLabel=replyTarget ? '提交提纲修改' : '发送';
     byId('submit-label').textContent=submitLabel;
     byId('submit').setAttribute('aria-label',submitLabel);
-    byId('submit').title=submitLabel+' · Ctrl / ⌘ + Enter';
+    byId('submit').title=submitLabel+' · '+(userPreferences.send_key==='enter'?'Enter':'Ctrl / ⌘ + Enter');
     byId('composer-context').textContent = replyTarget
         ? '这条意见只修改选中的提纲。取消后可继续普通聊天或提出新要求。'
         : current?.conversation.memory?.enabled === false
@@ -1757,7 +1911,7 @@ function renderMessages() {
             fieldset.append(actions);
         }
         if(message.role==='assistant'&&message.kind==='memory'){
-            const actions=document.createElement('div');actions.className='actions';addButton(actions,'管理长期记忆',openLongTermSettings);fieldset.append(actions);
+            const actions=document.createElement('div');actions.className='actions';addButton(actions,'管理长期记忆',()=>openLongTermSettings('memory'));fieldset.append(actions);
         }
         messagesEl.append(fieldset);
     }
@@ -1929,7 +2083,11 @@ byId('save-memory').addEventListener('click',async()=>{
     finally{if(epoch===viewEpoch){posting=false;syncComposer();}}
 });
 byId('add-materials').addEventListener('click',()=>byId('materials').click());
-topicEl.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'&&!event.isComposing){event.preventDefault();byId('composer').requestSubmit();}});
+topicEl.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.isComposing||event.keyCode===229||event.repeat)return;
+    const send=userPreferences.send_key==='enter'?!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey:(event.ctrlKey||event.metaKey)&&!event.shiftKey&&!event.altKey;
+    if(send){event.preventDefault();if(!byId('submit').disabled)byId('composer').requestSubmit();}
+});
 byId('materials').addEventListener('change',()=>{byId('selected-materials').textContent=Array.from(byId('materials').files).map(file=>file.name).join('、');});
 document.querySelectorAll('[data-page]').forEach(button=>button.addEventListener('click',()=>{
     showPage(button.dataset.page);

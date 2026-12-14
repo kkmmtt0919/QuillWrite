@@ -22,6 +22,7 @@ const sessionLifetime = 7 * 24 * time.Hour
 const passwordIterations = 600000
 
 type User struct {
+	Nickname string `json:"nickname,omitempty"`
 	ID       string `json:"id"`
 	Username string `json:"username"`
 	Role     string `json:"role"`

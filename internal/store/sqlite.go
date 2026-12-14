@@ -28,7 +28,10 @@ CREATE INDEX IF NOT EXISTS conversations_owner ON conversations(owner_id);
 CREATE TABLE IF NOT EXISTS user_memory_settings (owner_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS user_memories (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, kind TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, source_conversation_id TEXT NOT NULL DEFAULT '', source_message_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(owner_id,kind,scope,name));
 CREATE INDEX IF NOT EXISTS user_memories_owner ON user_memories(owner_id);
-PRAGMA user_version=2;`)
+CREATE TABLE IF NOT EXISTS user_preferences (owner_id TEXT PRIMARY KEY, font_size INTEGER NOT NULL, send_key TEXT NOT NULL, context_enabled INTEGER NOT NULL, recent_turns INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS user_web_settings (owner_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS source_credibility (owner_id TEXT NOT NULL, domain TEXT NOT NULL, verified_count INTEGER NOT NULL DEFAULT 0, refuted_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner_id,domain));
+PRAGMA user_version=4;`)
 	if err != nil {
 		db.Close()
 		return nil, err

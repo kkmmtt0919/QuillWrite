@@ -14,6 +14,7 @@ import (
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/store"
 	"writing-workbench/internal/writing"
+	"writing-workbench/internal/webresearch"
 )
 
 func main() {
@@ -103,7 +104,7 @@ func main() {
 		return database.Save(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
 	}, httpapi.WithLongTermMemory(database, func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int, owner string, change memory.Change) error {
 		return database.SaveWithMemory(store.RunSnapshot{Runs: r, NextID: n, Conversations: c, NextConversationID: nc}, owner, change)
-	}))
+	}), httpapi.WithPreferences(database), httpapi.WithWebResearch(webresearch.NewClient(os.Getenv("SEARXNG_BASE_URL")), database))
 
 	log.Printf("Listening on http://%s", addr)
 	log.Fatal(http.Serve(listener, accounts.Handler(handler)))

@@ -34,6 +34,8 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 	var mu sync.Mutex
 	mux := http.NewServeMux()
 	registerMemoryRoutes(mux, options)
+	registerPreferenceRoutes(mux, options)
+	registerWebRoutes(mux, options)
 	mux.HandleFunc("POST /api/materials/parse", parseMaterialUpload)
 	mux.HandleFunc("GET /api/trends/baidu", baiduTrendsHandler())
 	// Called only while mu is held. The auth wrapper requires an identity in production.
@@ -179,10 +181,19 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 	mux.HandleFunc("POST /api/conversations", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		var defaults *writing.MemorySettings
+		if options.preferences != nil {
+			p, err := options.preferences.Preferences(auth.UserID(r.Context()))
+			if err != nil {
+				http.Error(w, "新对话默认设置读取失败，请重试。", 503)
+				return
+			}
+			defaults = &writing.MemorySettings{Enabled: p.ContextEnabled, RecentTurns: p.RecentTurns}
+		}
 		id := fmt.Sprintf("c%d", nextConversationID)
 		nextConversationID++
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		conversations[id] = writing.Conversation{ID: id, OwnerID: auth.UserID(r.Context()), Title: "新对话", CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{}}
+		conversations[id] = writing.Conversation{Memory: defaults, ID: id, OwnerID: auth.UserID(r.Context()), Title: "新对话", CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{}}
 		if err := save(runs, nextID); err != nil {
 			delete(conversations, id)
 			nextConversationID--

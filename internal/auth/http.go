@@ -47,6 +47,7 @@ func sameOrigin(r *http.Request) bool {
 // is derived exclusively from the server session, never request JSON or IDs.
 func (m *Manager) Handler(next http.Handler) http.Handler {
 	authRoutes := http.NewServeMux()
+	m.registerAccountSettings(authRoutes)
 	writeUser := func(w http.ResponseWriter, user *User) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"user": user})
