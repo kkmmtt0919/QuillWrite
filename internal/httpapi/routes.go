@@ -807,6 +807,15 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 							task.Research = &webresearch.Session{Status: "failed", Message: "检索规划失败；本轮未检索网页。"}
 						}
 					} else if plan.NeedSearch {
+						// Publish actual search progress before waiting for network I/O.
+						mu.Lock()
+						progress := task
+						progress.Research = &webresearch.Session{Status: "searching", Queries: append([]string(nil), plan.Queries...), Message: "正在搜索并读取网页来源…"}
+						runs[task.ID] = progress
+						if err := save(runs, nextID); err != nil {
+							log.Printf("保存检索开始状态失败: %v", err)
+						}
+						mu.Unlock()
 						lookup := webresearch.LookupFunc(func(domain string) (float64, error) {
 							return options.webRepo.SourceCredibility(task.OwnerID, domain)
 						})

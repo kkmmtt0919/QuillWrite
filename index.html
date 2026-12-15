@@ -716,7 +716,6 @@ body{overflow:hidden;}
   transition:background .18s ease,color .18s ease;
 }
 .baidu-trend-link:hover{background:#E8F0E5;color:var(--ink-green);}
-#composer-baidu-trends[open] .baidu-trend-list{max-height:180px;overflow:auto;}
 .reply-context{margin-bottom:6px;}
 .composer .upload-help{max-height:80px;overflow:auto;}
 .placeholder-page{height:100%;overflow:auto;padding:24px 26px;}
@@ -948,39 +947,10 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
             <div id="messages" class="stack" aria-label="当前对话的消息"></div>
           </div>
           <form id="composer" class="composer">
-              <details class="source-entry" id="memory-panel">
-                <summary>对话记忆与当前任务</summary>
-                <p class="main-sub">记住当前要求、提纲和稿件，支持继续修改；只在这条对话中使用。</p>
-                <label><input id="memory-enabled" type="checkbox" checked> 启用对话记忆</label>
-                <label for="memory-turns">近期对话轮数</label>
-                <select id="memory-turns"><option value="1">1轮</option><option value="2">2轮</option><option value="3">3轮</option><option value="4">4轮</option><option value="5">5轮</option><option value="6" selected>6轮</option><option value="7">7轮</option><option value="8">8轮</option><option value="9">9轮</option><option value="10">10轮</option><option value="11">11轮</option><option value="12">12轮</option></select>
-                <button id="save-memory" type="button" class="btn btn-outline">保存设置</button>
-                <p id="memory-status" class="main-sub" role="status"></p>
-                <p id="current-requirements" class="main-sub preserve"></p>
-                <label><input id="new-task" type="checkbox"> 本次开始新任务，不沿用之前的要求和稿件</label>
-              </details>
               <details id="source-entry" class="source-entry">
                 <summary>添加原文</summary>
                 <label for="source" class="main-sub">用于本次改写或提取观点的原文</label>
                 <textarea id="source" class="form-input" rows="3" placeholder="粘贴本次要处理的原文，也可以上传附件。"></textarea>
-              </details>
-              <details class="source-entry" id="composer-baidu-trends">
-                <summary>百度热榜</summary>
-                <button data-baidu-refresh class="btn btn-soft-gold" type="button">刷新热榜</button>
-                <p data-baidu-status class="main-sub baidu-trend-status" role="status"></p>
-                <ol class="baidu-trend-list" data-baidu-list></ol>
-              </details>
-              <details class="source-entry" id="composer-douyin-trends">
-                <summary>抖音热榜</summary>
-                <button data-douyin-refresh class="btn btn-soft-gold" type="button">刷新热榜</button>
-                <p data-douyin-status class="main-sub baidu-trend-status" role="status"></p>
-                <ol class="baidu-trend-list" data-douyin-list></ol>
-              </details>
-              <details class="source-entry" id="composer-weibo-trends">
-                <summary>微博热榜</summary>
-                <button data-weibo-refresh class="btn btn-soft-gold" type="button">刷新热榜</button>
-                <p data-weibo-status class="main-sub baidu-trend-status" role="status"></p>
-                <ol class="baidu-trend-list" data-weibo-list></ol>
               </details>
               <div class="reply-context"><p id="composer-context" class="main-sub">在当前对话继续发送。</p><button id="cancel-reply" class="btn btn-soft-gold" type="button" hidden>取消提纲修改，继续聊天</button></div>
             <div class="composer-box">
@@ -1098,10 +1068,22 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
       <form id="default-context-form" class="settings-form">
         <label class="memory-toggle"><input id="default-context-enabled" type="checkbox">新对话默认使用近期上下文</label>
         <label for="default-context-turns">默认参考轮数<select id="default-context-turns" class="form-input"></select></label>
-        <p class="settings-note">只影响之后新建的对话。已有对话保留原设置，可在输入框上方单独调整。关闭近期上下文与关闭长期记忆相互独立。</p>
+        <p class="settings-note">只影响之后新建的对话。已有对话保留原设置，可在下方单独调整当前对话。关闭近期上下文与关闭长期记忆相互独立。</p>
         <p id="default-context-status" class="memory-list-status" role="status"></p>
         <div class="actions"><button id="save-defaults" class="btn btn-solid" type="submit">保存默认设置</button><button id="reset-defaults" class="btn btn-outline" type="button">恢复对话默认值</button></div>
       </form>
+              <details class="source-entry" id="memory-panel">
+                <summary>当前对话的记忆与任务</summary>
+                <p class="main-sub">记住当前要求、提纲和稿件，支持继续修改；只在这条对话中使用。</p>
+                <label><input id="memory-enabled" type="checkbox" checked> 启用对话记忆</label>
+                <label for="memory-turns">近期对话轮数</label>
+                <select id="memory-turns"><option value="1">1轮</option><option value="2">2轮</option><option value="3">3轮</option><option value="4">4轮</option><option value="5">5轮</option><option value="6" selected>6轮</option><option value="7">7轮</option><option value="8">8轮</option><option value="9">9轮</option><option value="10">10轮</option><option value="11">11轮</option><option value="12">12轮</option></select>
+                <button id="save-memory" type="button" class="btn btn-outline">保存设置</button>
+                <p id="memory-status" class="main-sub" role="status"></p>
+                <p id="current-requirements" class="main-sub preserve"></p>
+                <label><input id="new-task" type="checkbox"> 下一条消息开始新任务，不沿用之前的要求和稿件</label>
+              </details>
+
     </section>
 
     <section id="settings-memory" class="settings-section" data-settings-panel="memory" aria-labelledby="long-term-title" hidden>
@@ -1212,9 +1194,7 @@ async function refreshBaiduTrends() {
 for (const button of baiduRefreshButtons) {
     button.addEventListener('click', () => refreshBaiduTrends());
 }
-document.getElementById('composer-baidu-trends').addEventListener('toggle', event => {
-    if (event.currentTarget.open && !baiduLoaded) refreshBaiduTrends();
-});
+
 
 function createTrendEntry(item,platform){
                 const entry = document.createElement('li');
@@ -1275,7 +1255,7 @@ async function refreshDouyinTrends(){
     }
 }
 for(const button of douyinRefreshButtons)button.addEventListener('click',refreshDouyinTrends);
-document.getElementById('composer-douyin-trends').addEventListener('toggle',event=>{if(event.currentTarget.open&&!douyinLoaded)refreshDouyinTrends();});
+
 
 const weiboRefreshButtons=document.querySelectorAll('[data-weibo-refresh]');
 const weiboStatuses=document.querySelectorAll('[data-weibo-status]');
@@ -1304,7 +1284,7 @@ async function refreshWeiboTrends(){
     }
 }
 for(const button of weiboRefreshButtons)button.addEventListener('click',refreshWeiboTrends);
-document.getElementById('composer-weibo-trends').addEventListener('toggle',event=>{if(event.currentTarget.open&&!weiboLoaded)refreshWeiboTrends();});
+
 
 const byId = id => document.getElementById(id);
 const stateEl = byId('run-state');
@@ -1321,8 +1301,7 @@ let failures = 0;
 let renderedMessages = '';
 let renderedSidebar = '';
 let openAtEnd = true;
-let latestSynthesisID = null;
-let latestResearchID = null;
+let latestSidebarRunID = null;
 let activeCitation = null;
 let identity = null;
 let authEpoch = 0;
@@ -1441,6 +1420,7 @@ function setMemorySettingsBusy(busy){
     settingsBusy=busy;
     for(const el of byId('settings-dialog').querySelectorAll('input,textarea,select,button'))if(el.id!=='close-settings')el.disabled=busy;
     for(const id of ['save-general','reset-general','save-defaults','reset-defaults'])byId(id).disabled=busy||!preferencesLoaded;
+    if(!busy)syncComposer();
 }
 async function loadLongTermSettings(version=settingsVersion){
     const response=await apiFetch('/api/user-memory');if(!response.ok)throw new Error(await response.text());
@@ -1516,7 +1496,8 @@ const minSidebarWidth=240,maxSidebarWidth=380,defaultSidebarWidth=280;
 const storedSidebarWidth=Number(sidebarStorage.read('sidebarWidth',defaultSidebarWidth));
 let sidebarWidth=Number.isFinite(storedSidebarWidth)?Math.min(maxSidebarWidth,Math.max(minSidebarWidth,storedSidebarWidth)):defaultSidebarWidth;
 let sidebarCollapsed=sidebarStorage.read('sidebarCollapsed','false')==='true';
-let referencesCollapsed=sidebarStorage.read('referencesCollapsed','false')==='true';
+let referencesCollapsed=true;
+const referenceOverrides=new Map();
 let sidebarDrag=null;
 let listRequest=0,searchTimer;
 let conversationMenuTarget=null,conversationAction=null,conversationActionBusy=false,conversationReturnID=null;
@@ -1579,7 +1560,7 @@ byId('conversation-dialog').addEventListener('close',()=>{conversationAction=nul
 function resetDeletedConversation(id){
     if(conversationID!==id)return;
     clearTimeout(timer);viewEpoch++;conversationID=null;current=null;selectedRunID=null;replyTarget=null;
-    failures=0;renderedMessages='';renderedSidebar='';openAtEnd=true;latestSynthesisID=null;latestResearchID=null;activeCitation=null;
+    failures=0;renderedMessages='';renderedSidebar='';openAtEnd=true;latestSidebarRunID=null;activeCitation=null;
     for(const name of ['topic','source','materials'])byId(name).value='';
     byId('source-entry').open=false;byId('selected-materials').textContent='';byId('messages').replaceChildren();
     byId('task-topic').textContent='新对话';byId('task-id').textContent='';byId('welcome').hidden=false;
@@ -1618,8 +1599,23 @@ function applySidebarLayout(){
     byId('sidebar-resizer').setAttribute('aria-valuenow',String(sidebarWidth));
     byId('sidebar-resizer').setAttribute('aria-valuetext',sidebarWidth+'像素');
 }
+function referenceTaskKey(run=current?.runs[selectedRunID]){
+    return conversationID?conversationID+':'+(run?.task_id||run?.id||'empty'):null;
+}
+function hasWebSidebar(research){
+    if(!research||['disabled','unavailable'].includes(research.status))return false;
+    return research.status!=='failed'||Boolean(research.search_count||research.queries?.length||research.sources?.length);
+}
+function syncReferencesVisibility(run){
+    const needed=Boolean(evidenceFor(run).length||run?.outline||hasWebSidebar(run?.research));
+    const key=referenceTaskKey(run);
+    referencesCollapsed=referenceOverrides.has(key)?referenceOverrides.get(key):!needed;
+    applySidebarLayout();
+}
+
 function toggleReferences(collapsed,focus=true){
-    referencesCollapsed=collapsed;sidebarStorage.write('referencesCollapsed',collapsed);applySidebarLayout();
+    const key=referenceTaskKey();if(key)referenceOverrides.set(key,collapsed);
+    referencesCollapsed=collapsed;applySidebarLayout();
     if(!focus)return;
     if(!collapsed&&matchMedia('(max-width:600px)').matches)byId('task-sidebar').scrollIntoView({block:'start',behavior:'instant'});
     (collapsed?byId('expand-references'):byId('collapse-references')).focus({preventScroll:true});
@@ -1732,6 +1728,7 @@ function showWorkspace() {
     focusMobileChat();
 }
 function clearPrivateView() {
+    referenceOverrides.clear();referencesCollapsed=true;latestSidebarRunID=null;
     closeAccountMenu();
     clearLongTermSettings();
     closeConversationActions();
@@ -1741,7 +1738,7 @@ function clearPrivateView() {
     clearTimeout(timer); authEpoch++; viewEpoch++;
     conversationID=null; current=null; selectedRunID=null; replyTarget=null;
     posting=false; failures=0; renderedMessages=''; renderedSidebar='';
-    openAtEnd=true; latestSynthesisID=null; latestResearchID=null; activeCitation=null;
+    openAtEnd=true; latestSidebarRunID=null; activeCitation=null;
     for (const id of ['messages','conversation-list','run-materials','web-used','web-all','outline-history-versions']) byId(id).replaceChildren();
     for (const id of ['topic','source','materials','auth-password']) byId(id).value='';
     byId('source-entry').open=false;
@@ -1876,6 +1873,7 @@ function syncComposer() {
 }
 
 function taskState(run) {
+    if(run.research?.status==='searching')return '正在搜索并读取网页来源…';
     if (run.status === 'awaiting_outline_approval') return `等待确认提纲 V${run.outline_version}`;
     if (run.status === 'failed') return '处理失败';
     if (run.status === 'completed') return run.citation_warnings?.length ? `已完成 · 引用待核对：${run.citation_warnings.join('；')}` : '已完成';
@@ -1905,12 +1903,12 @@ function highlightCitation() {
         paragraph.classList.toggle('citation-active', Boolean(active));
     }
 }
-function selectTask(id) { toggleReferences(false,false); selectedRunID = id; activeCitation = null; renderSidebar(); highlightCitation(); }
+function selectTask(id) { selectedRunID = id; toggleReferences(false,false); activeCitation = null; renderSidebar(); highlightCitation(); }
 function showCitation(runID, number) {
     const run=current?.runs[runID];
     if (!evidenceFor(run).some(part => part.id === number) && !webSourcesFor(run).some(source => source.id === number && source.read_status === 'read')) return;
-    toggleReferences(false,false);
     selectedRunID = runID;
+    toggleReferences(false,false);
     activeCitation = {runID, number};
     renderSidebar();
     highlightCitation();
@@ -1922,6 +1920,7 @@ function showCitation(runID, number) {
 }
 function renderSidebar() {
     const run = current?.runs[selectedRunID];
+    syncReferencesVisibility(run);
     const key = JSON.stringify(run);
     if (key === renderedSidebar) return;
     renderedSidebar = key;
@@ -1933,7 +1932,7 @@ function renderSidebar() {
     const history = Boolean(run?.outline);
     const research=run?.research;
     const webSources=webSourcesFor(run);
-    const webVisible=Boolean(research && research.status!=='disabled');
+    const webVisible=hasWebSidebar(research);
     byId('materials-panel').hidden = !materials;
     byId('web-panel').hidden=!webVisible;
     byId('outline-history').hidden = !history;
@@ -1941,12 +1940,12 @@ function renderSidebar() {
     if(webVisible){
         const used=webSources.filter(source=>source.used);
         byId('web-title').textContent=`任务 ${run.id} · 联网来源`;
-        byId('web-status').textContent=`搜索 ${research.search_count} 次，得到 ${research.candidate_count} 条候选，实际引用 ${used.length} 篇。${research.message||''}`;
+        byId('web-status').textContent=research.status==='searching'?'正在搜索并读取网页来源…':`${research.provider==='deepseek'?'DeepSeek 搜索 · ':''}${research.status==='failed'?'检索失败 · ':''}搜索 ${research.search_count} 次，得到 ${research.candidate_count} 条候选，实际引用 ${used.length} 篇。${research.message||''}`;
         const makeSource=(source,reference)=>{
             const card=document.createElement('p');card.className='source-card web-source preserve';
             if(reference)card.id=`material-${run.id}-${source.id}`;
             const title=document.createElement('a');title.href=source.url;title.target='_blank';title.rel='noopener noreferrer';title.textContent=(source.id?`[${source.id}] `:'')+source.title;
-            const meta=document.createElement('small');meta.textContent=`${source.provider==='bing_rss'?'Bing 搜索':source.provider==='searxng'?'SearXNG':'来源未标记'} · ${source.domain} · ${source.published_at?new Date(source.published_at).toLocaleDateString('zh-CN'):'发布时间未确认'} · ${source.read_status==='read'?'已读取原文':source.read_status==='unavailable'?'原文未读取':'搜索摘要'} · 来源历史分 ${Number(source.credibility_score??0.5).toFixed(2)}`;
+            const meta=document.createElement('small');meta.textContent=`${source.provider==='deepseek'?'DeepSeek 搜索':source.provider==='bing_rss'?'Bing 搜索':source.provider==='searxng'?'SearXNG':'来源未标记'} · ${source.domain} · ${source.published_at?new Date(source.published_at).toLocaleDateString('zh-CN'):'发布时间未确认'}${source.recent_confirmed?' · 近期已确认':''} · ${source.read_status==='read'?'已读取原文':source.read_status==='unavailable'?'原文未读取':'搜索摘要'} · 来源历史分 ${Number(source.credibility_score??0.5).toFixed(2)}`;
             const excerpt=document.createElement('span');excerpt.textContent=source.excerpt||source.snippet||'';
             card.append(title,meta,excerpt);
             if(reference){
@@ -2140,21 +2139,11 @@ async function loadConversation(epoch = viewEpoch) {
         byId('task-topic').textContent=data.conversation.title || '新对话';
         byId('task-id').textContent=`对话 ${data.conversation.id}`;
         byId('welcome').hidden=data.conversation.messages.length>0;
-        const newestSynthesis = data.conversation.messages.slice().reverse()
-            .find(message => data.runs[message.run_id]?.intent === 'synthesize')?.run_id ?? null;
-        const newestResearch=data.conversation.messages.slice().reverse()
-            .find(message=>data.runs[message.run_id]?.research && data.runs[message.run_id].research.status!=='disabled')?.run_id??null;
-        if (newestResearch && newestResearch !== latestResearchID) {
-            selectedRunID = newestResearch;
-            activeCitation = null;
-        } else if (newestSynthesis && newestSynthesis !== latestSynthesisID) {
-            selectedRunID = newestSynthesis;
-            activeCitation = null;
-        } else if (!selectedRunID || !data.runs[selectedRunID]) {
-            selectedRunID = newestSynthesis ?? Object.keys(data.runs).at(-1) ?? null;
+        const newestRunID=data.conversation.messages.slice().reverse().find(message=>data.runs[message.run_id])?.run_id??null;
+        if(newestRunID!==latestSidebarRunID||!selectedRunID||!data.runs[selectedRunID]){
+            selectedRunID=newestRunID;activeCitation=null;
         }
-        latestSynthesisID = newestSynthesis;
-        latestResearchID = newestResearch;
+        latestSidebarRunID=newestRunID;
         renderMessages(); renderSidebar(); syncComposer();
         stateEl.textContent=isPending() ? '当前对话正在处理消息…' : '可以继续发送消息。';
         if (isPending()) timer=setTimeout(()=>loadConversation(epoch),1000);
@@ -2169,7 +2158,7 @@ async function loadConversation(epoch = viewEpoch) {
 async function openConversation(id) {
     clearTimeout(timer); viewEpoch++; failures=0; conversationID=id; current=null;
     selectedRunID=null;replyTarget=null;renderedMessages='';renderedSidebar='';
-	latestSynthesisID=null;latestResearchID=null;activeCitation=null;
+	latestSidebarRunID=null;activeCitation=null;
 	openAtEnd=true;
     topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';
     byId('new-task').checked=false;

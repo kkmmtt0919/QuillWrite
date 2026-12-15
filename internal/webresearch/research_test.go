@@ -5,8 +5,56 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
+
+func TestDeepSeekResearchFetchAndFailure(t *testing.T) {
+	fail := false
+	searches, fetches := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			searches++
+			var body struct {
+				Query   string `json:"query"`
+				Count   int    `json:"count"`
+				Content bool   `json:"need_content"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || !strings.Contains(body.Query, "after:") || body.Count != 8 || !body.Content {
+				t.Error("invalid search request")
+			}
+			if fail {
+				w.WriteHeader(401)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]string{{"title": "电影新闻", "url": "https://example.com/news", "summary": "电影新闻报道"}}})
+		case "/fetch":
+			fetches++
+			json.NewEncoder(w).Encode(map[string]string{"title": "电影新闻", "content": strings.Repeat("电影新闻报道介绍影片上映时间和制作背景。", 12)})
+		default:
+			t.Error("unexpected endpoint")
+		}
+	}))
+	defer server.Close()
+	client := NewClient("")
+	client.DeepSeekAPIKey = "test-key"
+	client.deepSeekBaseURL = server.URL
+	plan := Plan{NeedSearch: true, Recent: true, Queries: []string{"电影新闻"}}
+	result := client.Research(context.Background(), "电影新闻", plan, nil)
+	if result.Status != "complete" || len(result.Sources) == 0 || result.Sources[0].ID == "" || result.Sources[0].RecentConfirmed || fetches == 0 {
+		t.Fatalf("unexpected research result: %+v", result)
+	}
+	fail = true
+	result = client.Research(context.Background(), "电影新闻", plan, nil)
+	if result.Status != "failed" || len(result.Sources) != 0 || searches == 0 {
+		t.Fatalf("failure was not surfaced: %+v", result)
+	}
+	if isRecent("", true) || isRecent(time.Now().AddDate(0, 0, -40).Format(time.RFC3339), true) || !isRecent(time.Now().Add(-time.Hour).Format(time.RFC3339), true) {
+		t.Error("incorrect recent date classification")
+	}
+}
 
 func TestSearchAndBudgetKeepOnlyRealWebCandidates(t *testing.T) {
 	var queries []string
@@ -64,6 +112,39 @@ func TestBingRSSFallbackKeepsPublicCandidates(t *testing.T) {
 	items, err := client.Search(context.Background(), "电影新闻", true, 8)
 	if err != nil || len(items) != 1 || items[0].Provider != "bing_rss" || items[0].URL != "https://example.com/article" {
 		t.Fatalf("fallback results = %+v, error = %v", items, err)
+	}
+}
+
+func TestDeepSeekSearchUsesServerContentAndDate(t *testing.T) {
+	searchCalls, fetchCalls := 0, 0
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("missing DeepSeek authentication")
+		}
+		switch r.URL.Path {
+		case "/search":
+			searchCalls++
+			var input struct {
+				Query       string `json:"query"`
+				NeedContent bool   `json:"need_content"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || !input.NeedContent || input.Query == "" {
+				t.Errorf("bad search input: %+v, %v", input, err)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"title": "电影报道", "url": "https://example.com/article", "snippet": "电影新闻", "content": "电影新闻。" + strings.Repeat("这是一篇完整的电影报道，内容包括上映时间与相关背景。", 8), "date": "2026-12-15T08:00:00Z"}}})
+		case "/fetch":
+			fetchCalls++
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer provider.Close()
+	client := NewClient("")
+	client.DeepSeekAPIKey = "test-key"
+	client.deepSeekBaseURL = provider.URL
+	items, err := client.Search(context.Background(), "电影新闻", true, 8)
+	if err != nil || len(items) != 1 || items[0].Provider != "deepseek" || items[0].ReadStatus != "read" || items[0].PublishedAt == "" || searchCalls != 1 || fetchCalls != 0 {
+		t.Fatalf("DeepSeek results = %+v, err=%v, search=%d, fetch=%d", items, err, searchCalls, fetchCalls)
 	}
 }
 

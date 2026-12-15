@@ -29,6 +29,8 @@ type Source struct {
 	URL              string  `json:"url"`
 	Domain           string  `json:"domain"`
 	Snippet          string  `json:"snippet,omitempty"`
+	Summary          string  `json:"summary,omitempty"`
+	RecentConfirmed  bool    `json:"recent_confirmed"`
 	Excerpt          string  `json:"excerpt,omitempty"`
 	PublishedAt      string  `json:"published_at,omitempty"`
 	RetrievedAt      string  `json:"retrieved_at,omitempty"`
@@ -41,12 +43,13 @@ type Source struct {
 }
 
 type Session struct {
-	Status         string   `json:"status"` // disabled | unavailable | complete | empty | failed
+	Status         string   `json:"status"` // disabled | unavailable | searching | complete | empty | failed
 	Queries        []string `json:"queries,omitempty"`
 	SearchCount    int      `json:"search_count"`
 	CandidateCount int      `json:"candidate_count"`
 	Sources        []Source `json:"sources,omitempty"`
 	Message        string   `json:"message,omitempty"`
+	Provider       string   `json:"provider,omitempty"`
 }
 
 type Plan struct {
@@ -77,9 +80,11 @@ func Clone(session *Session) *Session {
 }
 
 type Client struct {
-	BaseURL    string
-	HTTP       *http.Client
-	bingRSSURL string
+	BaseURL         string
+	HTTP            *http.Client
+	bingRSSURL      string
+	DeepSeekAPIKey  string
+	deepSeekBaseURL string
 }
 
 func NewClient(baseURL string) *Client {
@@ -91,6 +96,9 @@ func (c *Client) Available() bool { return c != nil }
 func (c *Client) Search(ctx context.Context, query string, recent bool, limit int) ([]Source, error) {
 	if !c.Available() {
 		return nil, errors.New("联网搜索服务不可用")
+	}
+	if c.DeepSeekAPIKey != "" {
+		return c.searchDeepSeek(ctx, query, recent, limit)
 	}
 	if c.BaseURL != "" {
 		results, err := c.searchSearXNG(ctx, query, recent, limit)
@@ -168,6 +176,9 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 		queries = queries[:5]
 	}
 	result := Session{Status: "empty"}
+	if c.DeepSeekAPIKey != "" {
+		result.Provider = "deepseek"
+	}
 	seen := map[string]bool{}
 	for i, query := range queries {
 		if ctx.Err() != nil {
@@ -183,7 +194,7 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 		result.SearchCount++
 		candidates, err := c.Search(ctx, query, plan.Recent, 8)
 		if err != nil {
-			result.Message = "部分搜索失败；仅展示实际取得的来源。"
+			result.Message = "搜索请求失败：" + err.Error()
 			continue
 		}
 		for _, item := range candidates {
@@ -196,6 +207,7 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 			}
 			seen[key] = true
 			item.Query = query
+			item.RecentConfirmed = isRecent(item.PublishedAt, plan.Recent)
 			item.CredibilityScore = credibility(lookup, item.Domain)
 			score(&item, question, plan.Recent)
 			result.Sources = append(result.Sources, item)
@@ -217,7 +229,17 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 			continue
 		}
 		attempts++
-		article, err := readArticle(ctx, result.Sources[i].URL, result.Sources[i].Query)
+		if result.Sources[i].ReadStatus == "read" {
+			readCount++
+			continue
+		}
+		var article articleText
+		var err error
+		if c.DeepSeekAPIKey != "" {
+			article, err = c.fetchDeepSeek(ctx, result.Sources[i].URL, result.Sources[i].Query)
+		} else {
+			article, err = readArticle(ctx, result.Sources[i].URL, result.Sources[i].Query)
+		}
 		if err != nil {
 			result.Sources[i].ReadStatus = "unavailable"
 			continue
@@ -232,9 +254,14 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 				item.CredibilityScore = credibility(lookup, item.Domain)
 			}
 		}
-		item.Title = article.Title
+		if article.Title != "" {
+			item.Title = article.Title
+		}
 		item.Excerpt = article.Excerpt
-		item.PublishedAt = article.PublishedAt
+		if article.PublishedAt != "" {
+			item.PublishedAt = article.PublishedAt
+		}
+		item.RecentConfirmed = isRecent(item.PublishedAt, plan.Recent)
 		item.RetrievedAt = time.Now().UTC().Format(time.RFC3339)
 		score(item, question, plan.Recent)
 	}
@@ -253,6 +280,18 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 		result.Message = "找到了网页，但未能读取足够相关的原文；本轮没有可引用的网络材料。"
 	}
 	return result
+}
+
+func isRecent(date string, requested bool) bool {
+	if !requested || date == "" {
+		return false
+	}
+	when, err := time.Parse(time.RFC3339, date)
+	if err != nil {
+		return false
+	}
+	now := time.Now().UTC()
+	return !when.After(now) && !when.Before(now.AddDate(0, 0, -30))
 }
 
 func uniqueQueries(input []string, fallback string) []string {
@@ -375,10 +414,12 @@ func Merge(previous, additional *Session) *Session {
 		return Clone(additional)
 	}
 	merged := Clone(previous)
-	if additional == nil || additional.Status != "complete" {
+	if additional == nil {
 		return merged
 	}
-	merged.Status = "complete"
+	merged.Status = additional.Status
+	merged.Message = additional.Message
+	merged.Provider = additional.Provider
 	merged.Queries = append(merged.Queries, additional.Queries...)
 	merged.SearchCount += additional.SearchCount
 	merged.CandidateCount += additional.CandidateCount

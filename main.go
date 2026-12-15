@@ -104,10 +104,16 @@ func main() {
 		return database.Save(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
 	}, httpapi.WithLongTermMemory(database, func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int, owner string, change memory.Change) error {
 		return database.SaveWithMemory(store.RunSnapshot{Runs: r, NextID: n, Conversations: c, NextConversationID: nc}, owner, change)
-	}), httpapi.WithPreferences(database), httpapi.WithWebResearch(webresearch.NewClient(configValue("SEARXNG_BASE_URL")), database))
+	}), httpapi.WithPreferences(database), httpapi.WithWebResearch(newWebClient(), database))
 
 	log.Printf("Listening on http://%s", addr)
 	log.Fatal(http.Serve(listener, accounts.Handler(handler)))
+}
+
+func newWebClient() *webresearch.Client {
+	client := webresearch.NewClient(configValue("SEARXNG_BASE_URL"))
+	client.DeepSeekAPIKey = configValue("DEEPSEEK_API_KEY")
+	return client
 }
 
 // configValue follows the same local .env convention used for MOONSHOT_API_KEY.
