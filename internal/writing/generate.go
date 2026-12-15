@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/webresearch"
 )
 
 func LogModelStage(taskID, stage string, started time.Time, err error) {
@@ -55,6 +56,7 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 		if len(run.Evidence) > 0 {
 			run.CitationWarnings = citationWarnings(result, run.Evidence)
 		}
+		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, result)...)
 		return run
 	}
 	if run.Action == "approve" {
@@ -126,6 +128,9 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 	}
 	run.Outline = outline
 	run.CitationWarnings = warnings
+	if status == "completed" {
+		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, result)...)
+	}
 	if outline != "" {
 		run.OutlineVersion = 1
 	}
@@ -150,6 +155,7 @@ func GenerateDraft(run Run, moonshot model.Moonshot) Run {
 	run.Result = result
 	if err == nil {
 		run.DocumentVersion++
+		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, result)...)
 	}
 	return run
 }

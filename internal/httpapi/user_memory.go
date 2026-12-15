@@ -9,8 +9,8 @@ import (
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/preferences"
-	"writing-workbench/internal/writing"
 	"writing-workbench/internal/webresearch"
+	"writing-workbench/internal/writing"
 )
 
 type MemorySnapshotSave func(map[string]writing.Run, int, map[string]writing.Conversation, int, string, memory.Change) error

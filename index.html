@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>翎书 QuillWrite · 写作工作台</title>
+<link rel="icon" href="/favicon.png?v=quill-pen-20261214213427" type="image/png" sizes="64x64" />
+<link rel="icon" href="/favicon.svg?v=quill-pen-20261214213427" type="image/svg+xml" sizes="any" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@400;500;600;700&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet" />
@@ -474,6 +476,12 @@ summary{cursor:pointer;}
 #run-materials{gap:12px;}
 #run-materials>p{margin:0;font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:1.95;transition:background .18s ease,border-color .18s ease;}
 #run-materials>p.citation-active,#run-materials>p:target{background:#EDE3CC;border-color:var(--gold);box-shadow:0 0 0 2px rgba(192,161,101,.2);scroll-margin-top:14px;}
+#web-used>p.citation-active,#web-used>p:target{background:#EDE3CC;border-color:var(--gold);box-shadow:0 0 0 2px rgba(192,161,101,.2);scroll-margin-top:14px;}
+.web-source{overflow-wrap:anywhere;}
+.web-source a{color:var(--ink-green);text-decoration:underline;text-underline-offset:3px;}
+.web-source small{display:block;color:var(--ink-faint);margin:5px 0;}
+.web-candidates{margin-top:12px;}
+.web-candidates summary{cursor:pointer;color:var(--ink-green);}
 .sidebar-empty p+p{margin-top:12px;}
 #outline-history{margin-top:16px;}
 #outline-history-versions>details{border-top:1px solid var(--border);padding-top:10px;font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-green);}
@@ -481,6 +489,11 @@ summary{cursor:pointer;}
 .placeholder-page{padding-top:6px;}
 .placeholder-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:24px;}
 .placeholder-grid .source-card{min-height:120px;}
+.foreign-column{grid-column:1/-1;}
+.foreign-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
+.foreign-item{border:1px solid var(--border);border-radius:var(--radius-card);padding:14px 16px;background:rgba(251,247,237,.55);}
+.foreign-item h3{font-family:var(--font-serif);font-size:15px;color:var(--ink-soft);margin:0 0 8px;letter-spacing:.04em;}
+.foreign-item p{margin:0;font-size:14px;color:var(--ink-faint);}
 .roadmap{margin-top:24px;}
 .roadmap ol{padding-left:18px;font-size:calc(14px + var(--ui-font-step,0px));color:var(--ink-soft);line-height:2.8;}
 .roadmap li span{margin-left:12px;font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);}
@@ -957,6 +970,18 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
                 <p data-baidu-status class="main-sub baidu-trend-status" role="status"></p>
                 <ol class="baidu-trend-list" data-baidu-list></ol>
               </details>
+              <details class="source-entry" id="composer-douyin-trends">
+                <summary>抖音热榜</summary>
+                <button data-douyin-refresh class="btn btn-soft-gold" type="button">刷新热榜</button>
+                <p data-douyin-status class="main-sub baidu-trend-status" role="status"></p>
+                <ol class="baidu-trend-list" data-douyin-list></ol>
+              </details>
+              <details class="source-entry" id="composer-weibo-trends">
+                <summary>微博热榜</summary>
+                <button data-weibo-refresh class="btn btn-soft-gold" type="button">刷新热榜</button>
+                <p data-weibo-status class="main-sub baidu-trend-status" role="status"></p>
+                <ol class="baidu-trend-list" data-weibo-list></ol>
+              </details>
               <div class="reply-context"><p id="composer-context" class="main-sub">在当前对话继续发送。</p><button id="cancel-reply" class="btn btn-soft-gold" type="button" hidden>取消提纲修改，继续聊天</button></div>
             <div class="composer-box">
               <label id="topic-label" class="sr-only" for="topic">问题或写作要求</label>
@@ -980,11 +1005,21 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
 
         <section id="hot-page" class="placeholder-page" hidden>
           <p class="section-label">EXPLORE / 灵感</p><h1 class="main-title">热榜</h1><p class="main-sub">尚未接入平台数据。</p>
-          <div class="placeholder-grid"><div class="source-card"><h2 class="texture-title">微博 Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">抖音 Top 10</h2><p>待接入</p></div><div class="source-card">
+          <div class="placeholder-grid"><div class="source-card">
+            <div class="baidu-head"><h2 class="texture-title">微博 Top 10</h2><button data-weibo-refresh class="btn btn-soft-gold" type="button">刷新</button></div>
+            <p data-weibo-status class="main-sub baidu-trend-status" role="status"></p>
+            <ol class="baidu-trend-list" data-weibo-list></ol>
+          </div><div class="source-card">
+            <div class="baidu-head"><h2 class="texture-title">抖音 Top 10</h2><button data-douyin-refresh class="btn btn-soft-gold" type="button">刷新</button></div>
+            <p data-douyin-status class="main-sub baidu-trend-status" role="status"></p>
+            <ol class="baidu-trend-list" data-douyin-list></ol>
+          </div><div class="source-card">
             <div class="baidu-head"><h2 class="texture-title">百度 Top 10</h2><button data-baidu-refresh class="btn btn-soft-gold" type="button">刷新</button></div>
             <p data-baidu-status class="main-sub baidu-trend-status" role="status"></p>
             <ol class="baidu-trend-list" data-baidu-list></ol>
-          </div><div class="source-card"><h2 class="texture-title">X Top 10</h2><p>待接入</p></div><div class="source-card"><h2 class="texture-title">YouTube Top 10</h2><p>待接入</p></div></div>
+          </div>
+          <div class="source-card foreign-column"><h2 class="texture-title">国外专栏</h2><div class="foreign-grid"><div class="foreign-item"><h3>X Top 10</h3><p>待接入</p></div><div class="foreign-item"><h3>YouTube Top 10</h3><p>待接入</p></div></div></div>
+        </div>
         </section>
         <section id="web-page" class="placeholder-page" hidden>
           <p class="section-label">RESEARCH / 资料</p><h1 class="main-title">联网写作</h1><p class="main-sub">搜索与网页读取尚未接入。</p>
@@ -994,8 +1029,9 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
 
       <aside id="task-sidebar" class="aside" aria-label="本次任务的材料与提纲">
         <div class="references-head"><h2 class="aside-title">引用与提纲</h2><button id="collapse-references" class="ico-btn" type="button" aria-label="收起引用与提纲" aria-controls="task-sidebar" title="收起引用与提纲"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M15 4v16" stroke-linecap="round"/></svg></button></div><div class="aside-rule"></div>
-        <div id="sidebar-empty" class="source-card sidebar-empty"><p>综合材料的原文与引用、创作的历史提纲，会显示在这里。</p><p>点击正文中的有效编号，即可定位并高亮对应原文。</p></div>
+        <div id="sidebar-empty" class="source-card sidebar-empty"><p>综合材料、联网来源与创作提纲会显示在这里。</p><p>点击正文中的有效编号，即可定位并高亮对应来源。</p></div>
         <section id="materials-panel" hidden><h3 id="materials-title" class="texture-title">引用材料</h3><div id="run-materials" class="stack"></div></section>
+        <section id="web-panel" hidden><h3 id="web-title" class="texture-title">联网来源</h3><p id="web-status" class="main-sub"></p><div id="web-used" class="stack"></div><details id="web-candidates" class="web-candidates" hidden><summary>查看全部检索结果</summary><div id="web-all" class="stack"></div></details></section>
         <details id="outline-history" class="source-card" hidden><summary id="outline-history-title" class="texture-title">历史提纲</summary><p class="history-note">历史版本只读；确认按钮作用于当前版本。</p><div id="outline-history-versions" class="stack"></div></details>
       </aside>
     </div>
@@ -1048,6 +1084,10 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
       <form id="general-settings-form" class="settings-form">
         <label for="setting-font-size">字号<select id="setting-font-size" class="form-input"><option value="16">较小</option><option value="18">标准（当前默认）</option><option value="20">较大</option></select></label>
         <label for="setting-send-key">发送方式<select id="setting-send-key" class="form-input"><option value="ctrl_enter">Ctrl / ⌘ + Enter 发送，Enter 换行</option><option value="enter">Enter 发送，Shift + Enter 换行</option></select></label>
+        <label class="memory-toggle"><input id="web-enabled" type="checkbox" checked> 允许联网获取写作资料</label>
+        <p id="web-setting-note" class="settings-note">默认开启。需要外部事实时会搜索并列出来源；关闭后不检索网页。</p>
+        <p id="web-setting-status" class="memory-list-status" role="status"></p>
+        <button id="save-web-setting" class="btn btn-outline" type="button">保存联网设置</button>
         <p class="settings-note">保存后立即生效，刷新或重新登录后仍保留。这里只调整界面，不改变写作风格。</p>
         <p id="general-settings-status" class="memory-list-status" role="status"></p>
         <div class="actions"><button id="save-general" class="btn btn-solid" type="submit">保存设置</button><button id="reset-general" class="btn btn-outline" type="button">恢复通用默认值</button></div>
@@ -1118,7 +1158,7 @@ let baiduLoading = false;
 let baiduLoaded = false;
 let selectedTrend = '';
 
-function selectBaiduTrend(title) {
+function selectHotTrend(title) {
     if (topicEl.disabled) return;
     const draft = topicEl.value;
     const lines = draft.split('\n');
@@ -1155,36 +1195,7 @@ async function refreshBaiduTrends() {
         }
         const snapshot = await response.json();
         for (const list of baiduLists) {
-            const entries = snapshot.items.map(item => {
-                const entry = document.createElement('li');
-                const row = document.createElement('div');
-                row.className = 'baidu-trend-row';
-                const badge = document.createElement('span');
-                badge.className = 'baidu-trend-badge';
-                badge.textContent = item.rank;
-                badge.setAttribute('aria-hidden', 'true');
-                const select = document.createElement('button');
-                select.type = 'button';
-                select.className = 'baidu-trend-title';
-                select.title = '写入输入框并进入对话';
-                const text = document.createElement('span');
-                text.className = 't';
-                text.textContent = item.title;
-                select.append(badge, text);
-                select.addEventListener('click', () => selectBaiduTrend(item.title));
-                const source = document.createElement('a');
-                source.href = item.url;
-                source.target = '_blank';
-                source.rel = 'noopener noreferrer';
-                source.className = 'baidu-trend-link';
-                source.textContent = '›';
-                source.title = '在百度打开：' + item.title;
-                source.setAttribute('aria-label', '在百度打开：' + item.title);
-                entry.value = item.rank;
-                row.append(select, source);
-                entry.append(row);
-                return entry;
-            });
+            const entries = snapshot.items.map(item => createTrendEntry(item,'百度'));
             list.replaceChildren(...entries);
         }
         baiduLoaded = true;
@@ -1205,6 +1216,96 @@ document.getElementById('composer-baidu-trends').addEventListener('toggle', even
     if (event.currentTarget.open && !baiduLoaded) refreshBaiduTrends();
 });
 
+function createTrendEntry(item,platform){
+                const entry = document.createElement('li');
+                const row = document.createElement('div');
+                row.className = 'baidu-trend-row';
+                const badge = document.createElement('span');
+                badge.className = 'baidu-trend-badge';
+                badge.textContent = item.rank;
+                badge.setAttribute('aria-hidden', 'true');
+                const select = document.createElement('button');
+                select.type = 'button';
+                select.className = 'baidu-trend-title';
+                select.title = '写入输入框并进入对话';
+                const text = document.createElement('span');
+                text.className = 't';
+                text.textContent = item.title;
+                select.append(badge, text);
+                select.addEventListener('click', () => selectHotTrend(item.title));
+                const source = document.createElement('a');
+                source.href = item.url;
+                source.target = '_blank';
+                source.rel = 'noopener noreferrer';
+                source.className = 'baidu-trend-link';
+                source.textContent = '›';
+                source.title = '在'+platform+'打开：' + item.title;
+                source.setAttribute('aria-label', '在'+platform+'打开：' + item.title);
+                entry.value = item.rank;
+                row.append(select, source);
+                entry.append(row);
+                return entry;
+}
+
+const douyinRefreshButtons=document.querySelectorAll('[data-douyin-refresh]');
+const douyinStatuses=document.querySelectorAll('[data-douyin-status]');
+const douyinLists=document.querySelectorAll('[data-douyin-list]');
+let douyinLoading=false,douyinLoaded=false;
+async function refreshDouyinTrends(){
+    if(douyinLoading)return;douyinLoading=true;
+    for(const button of douyinRefreshButtons)button.disabled=true;
+    for(const status of douyinStatuses)status.textContent='正在读取抖音热榜…';
+    let message='暂时无法读取抖音热榜，请稍后刷新。';
+    try{
+        const response=await fetch('/api/trends/douyin',{signal:AbortSignal.timeout(10000)});
+        if(!response.ok){
+            message=({401:'请先登录或选择游客身份，再刷新热榜。',404:'当前服务没有抖音热榜接口，请确认启动的是最新版。',502:'后端暂时读不到抖音热榜，请等30秒再刷新。'})[response.status]||`抖音热榜请求失败（HTTP ${response.status}）。`;
+            return;
+        }
+        const snapshot=await response.json();
+        for(const list of douyinLists)list.replaceChildren(...snapshot.items.map(item=>createTrendEntry(item,'抖音')));
+        douyinLoaded=true;
+        const sourceTime=snapshot.source_updated_at?'榜单时间 '+new Date(snapshot.source_updated_at).toLocaleString()+' · ':'';
+        message=(snapshot.stale?'当前显示上次榜单。':'')+sourceTime+'获取时间 '+new Date(snapshot.fetched_at).toLocaleString()+'（缓存5分钟）';
+    }catch{message='暂时无法读取抖音热榜，请稍后刷新。';}
+    finally{
+        for(const status of douyinStatuses)status.textContent=message;
+        for(const button of douyinRefreshButtons)button.disabled=false;
+        douyinLoading=false;
+    }
+}
+for(const button of douyinRefreshButtons)button.addEventListener('click',refreshDouyinTrends);
+document.getElementById('composer-douyin-trends').addEventListener('toggle',event=>{if(event.currentTarget.open&&!douyinLoaded)refreshDouyinTrends();});
+
+const weiboRefreshButtons=document.querySelectorAll('[data-weibo-refresh]');
+const weiboStatuses=document.querySelectorAll('[data-weibo-status]');
+const weiboLists=document.querySelectorAll('[data-weibo-list]');
+let weiboLoading=false,weiboLoaded=false;
+async function refreshWeiboTrends(){
+    if(weiboLoading)return;weiboLoading=true;
+    for(const button of weiboRefreshButtons)button.disabled=true;
+    for(const status of weiboStatuses)status.textContent='正在读取微博热榜…';
+    let message='暂时无法读取微博热榜，请稍后刷新。';
+    try{
+        const response=await fetch('/api/trends/weibo',{signal:AbortSignal.timeout(10000)});
+        if(!response.ok){
+            message=({401:'请先登录或选择游客身份，再刷新热榜。',404:'当前服务没有微博热榜接口，请确认启动的是最新版。',502:'后端暂时读不到微博热榜，请等30秒再刷新。'})[response.status]||`微博热榜请求失败（HTTP ${response.status}）。`;
+            return;
+        }
+        const snapshot=await response.json();
+        for(const list of weiboLists)list.replaceChildren(...snapshot.items.map(item=>createTrendEntry(item,'微博')));
+        weiboLoaded=true;
+        message=(snapshot.stale?'当前显示上次榜单。':'')+'来源：'+snapshot.source_name+' · 获取时间 '+new Date(snapshot.fetched_at).toLocaleString()+'（缓存5分钟）';
+    }catch{message='暂时无法读取微博热榜，请稍后刷新。';}
+    finally{
+        for(const status of weiboStatuses)status.textContent=message;
+        for(const button of weiboRefreshButtons)button.disabled=false;
+        weiboLoading=false;
+    }
+}
+for(const button of weiboRefreshButtons)button.addEventListener('click',refreshWeiboTrends);
+document.getElementById('composer-weibo-trends').addEventListener('toggle',event=>{if(event.currentTarget.open&&!weiboLoaded)refreshWeiboTrends();});
+
 const byId = id => document.getElementById(id);
 const stateEl = byId('run-state');
 const errorEl = byId('request-error');
@@ -1221,6 +1322,7 @@ let renderedMessages = '';
 let renderedSidebar = '';
 let openAtEnd = true;
 let latestSynthesisID = null;
+let latestResearchID = null;
 let activeCitation = null;
 let identity = null;
 let authEpoch = 0;
@@ -1263,8 +1365,20 @@ async function loadUserPreferences(version=null){
     const data=await response.json();if(epoch!==authEpoch||(version!==null&&version!==settingsVersion)||!identity)return false;
     preferencesLoaded=true;applyUserPreferences(data);fillPreferenceForms();return true;
 }
+async function loadWebSettings(version=settingsVersion){
+    const epoch=authEpoch;
+    const response=await apiFetch('/api/web/settings',{signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw new Error('联网设置读取失败，请重试。');
+    const data=await response.json();
+    if(epoch!==authEpoch||version!==settingsVersion||!identity)return;
+    byId('web-enabled').checked=data.enabled;
+    byId('web-setting-note').textContent=data.available
+        ? '默认开启。需要外部事实时会搜索并列出来源；关闭后不检索网页。'
+        : '当前尚未配置搜索服务。设置会保存；配置完成后即可使用联网检索。';
+}
 function clearBasicSettings(){
     preferencesLoaded=false;applyUserPreferences(defaultPreferences());fillPreferenceForms();
+    byId('web-enabled').checked=true;byId('web-setting-status').textContent='';
     byId('nickname-form').reset();byId('password-form').reset();byId('password-username').value='';byId('account-identity').textContent='';
     for(const id of ['settings-feedback','general-settings-status','default-context-status','nickname-status','password-status'])byId(id).textContent='';
     selectSettingsPage('general');
@@ -1287,6 +1401,11 @@ for(let turns=1;turns<=12;turns++){const option=document.createElement('option')
 for(const button of document.querySelectorAll('[data-settings-page]'))button.addEventListener('click',()=>selectSettingsPage(button.dataset.settingsPage));
 byId('general-settings-form').addEventListener('submit',event=>{event.preventDefault();saveUserPreferences({font_size:Number(byId('setting-font-size').value),send_key:byId('setting-send-key').value},'general-settings-status');});
 byId('reset-general').addEventListener('click',()=>saveUserPreferences({font_size:18,send_key:'ctrl_enter'},'general-settings-status'));
+byId('save-web-setting').addEventListener('click',()=>runSettingsAction('web-setting-status',async version=>{
+    const response=await apiFetch('/api/web/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:byId('web-enabled').checked})});
+    if(version!==settingsVersion)return;if(!response.ok)throw new Error(await response.text());
+    byId('web-setting-status').textContent='联网设置已保存。';
+}));
 byId('default-context-form').addEventListener('submit',event=>{event.preventDefault();saveUserPreferences({context_enabled:byId('default-context-enabled').checked,recent_turns:Number(byId('default-context-turns').value)},'default-context-status');});
 byId('reset-defaults').addEventListener('click',()=>saveUserPreferences({context_enabled:true,recent_turns:6},'default-context-status'));
 byId('nickname-form').addEventListener('submit',event=>{
@@ -1335,7 +1454,7 @@ async function openLongTermSettings(page='general'){
     resetMemoryEditor();byId('long-term-list').replaceChildren();byId('long-term-status').textContent='正在读取长期记忆…';
     if(!byId('settings-dialog').open)byId('settings-dialog').showModal();setMemorySettingsBusy(true);
     try{
-        const results=await Promise.allSettled([loadLongTermSettings(version),loadUserPreferences(version),loadAccountSettings(version)]);
+        const results=await Promise.allSettled([loadLongTermSettings(version),loadUserPreferences(version),loadAccountSettings(version),loadWebSettings(version)]);
         if(version!==settingsVersion)return;
         byId('long-term-status').textContent=results[0].status==='rejected'?results[0].reason.message:'';
         byId('settings-feedback').textContent=results.slice(1).filter(r=>r.status==='rejected').map(r=>r.reason.message).join('\n');
@@ -1460,7 +1579,7 @@ byId('conversation-dialog').addEventListener('close',()=>{conversationAction=nul
 function resetDeletedConversation(id){
     if(conversationID!==id)return;
     clearTimeout(timer);viewEpoch++;conversationID=null;current=null;selectedRunID=null;replyTarget=null;
-    failures=0;renderedMessages='';renderedSidebar='';openAtEnd=true;latestSynthesisID=null;activeCitation=null;
+    failures=0;renderedMessages='';renderedSidebar='';openAtEnd=true;latestSynthesisID=null;latestResearchID=null;activeCitation=null;
     for(const name of ['topic','source','materials'])byId(name).value='';
     byId('source-entry').open=false;byId('selected-materials').textContent='';byId('messages').replaceChildren();
     byId('task-topic').textContent='新对话';byId('task-id').textContent='';byId('welcome').hidden=false;
@@ -1581,6 +1700,8 @@ function showPage(page) {
     for(const link of document.querySelectorAll('[data-page]'))link.setAttribute('aria-current',link.dataset.page===page ? 'page' : 'false');
     byId('task-sidebar').hidden=page!=='chat';
     if (page === 'hot' && !baiduLoaded) refreshBaiduTrends();
+    if (page === 'hot' && !douyinLoaded) refreshDouyinTrends();
+    if (page === 'hot' && !weiboLoaded) refreshWeiboTrends();
 }
 function showAuth(message = '') {
     closeAccountMenu();
@@ -1620,8 +1741,8 @@ function clearPrivateView() {
     clearTimeout(timer); authEpoch++; viewEpoch++;
     conversationID=null; current=null; selectedRunID=null; replyTarget=null;
     posting=false; failures=0; renderedMessages=''; renderedSidebar='';
-    openAtEnd=true; latestSynthesisID=null; activeCitation=null;
-    for (const id of ['messages','conversation-list','run-materials','outline-history-versions']) byId(id).replaceChildren();
+    openAtEnd=true; latestSynthesisID=null; latestResearchID=null; activeCitation=null;
+    for (const id of ['messages','conversation-list','run-materials','web-used','web-all','outline-history-versions']) byId(id).replaceChildren();
     for (const id of ['topic','source','materials','auth-password']) byId(id).value='';
     byId('source-entry').open=false;
     byId('memory-panel').open=false;
@@ -1758,6 +1879,7 @@ function taskState(run) {
     if (run.status === 'awaiting_outline_approval') return `等待确认提纲 V${run.outline_version}`;
     if (run.status === 'failed') return '处理失败';
     if (run.status === 'completed') return run.citation_warnings?.length ? `已完成 · 引用待核对：${run.citation_warnings.join('；')}` : '已完成';
+    if (run.research?.status === 'complete') return `已检索 ${run.research.candidate_count} 条候选、读取 ${run.research.sources.filter(source=>source.read_status==='read').length} 篇原文，正在生成…`;
     if (run.intent === 'chat') return '正在回复…';
     if (run.intent === 'rewrite') return '正在改写…';
     if (run.intent === 'synthesize') return '正在提取或综合材料…';
@@ -1776,15 +1898,17 @@ function evidenceFor(run) {
     return run.evidence?.length ? run.evidence
         : (run.materials ?? []).map((material, index) => ({...material, id: String(index + 1)}));
 }
+function webSourcesFor(run){return run?.research?.sources??[];}
 function highlightCitation() {
-    for (const paragraph of byId('run-materials').children) {
+    for (const paragraph of [...byId('run-materials').children,...byId('web-used').children]) {
         const active = activeCitation && paragraph.id === `material-${activeCitation.runID}-${activeCitation.number}`;
         paragraph.classList.toggle('citation-active', Boolean(active));
     }
 }
 function selectTask(id) { toggleReferences(false,false); selectedRunID = id; activeCitation = null; renderSidebar(); highlightCitation(); }
 function showCitation(runID, number) {
-    if (!evidenceFor(current?.runs[runID]).some(part => part.id === number)) return;
+    const run=current?.runs[runID];
+    if (!evidenceFor(run).some(part => part.id === number) && !webSourcesFor(run).some(source => source.id === number && source.read_status === 'read')) return;
     toggleReferences(false,false);
     selectedRunID = runID;
     activeCitation = {runID, number};
@@ -1802,13 +1926,56 @@ function renderSidebar() {
     if (key === renderedSidebar) return;
     renderedSidebar = key;
     byId('run-materials').replaceChildren();
+    byId('web-used').replaceChildren();byId('web-all').replaceChildren();
     byId('outline-history-versions').replaceChildren();
     const evidence = evidenceFor(run);
     const materials = evidence.length > 0;
     const history = Boolean(run?.outline);
+    const research=run?.research;
+    const webSources=webSourcesFor(run);
+    const webVisible=Boolean(research && research.status!=='disabled');
     byId('materials-panel').hidden = !materials;
+    byId('web-panel').hidden=!webVisible;
     byId('outline-history').hidden = !history;
-    byId('sidebar-empty').hidden = materials || history;
+    byId('sidebar-empty').hidden = materials || history || webVisible;
+    if(webVisible){
+        const used=webSources.filter(source=>source.used);
+        byId('web-title').textContent=`任务 ${run.id} · 联网来源`;
+        byId('web-status').textContent=`搜索 ${research.search_count} 次，得到 ${research.candidate_count} 条候选，实际引用 ${used.length} 篇。${research.message||''}`;
+        const makeSource=(source,reference)=>{
+            const card=document.createElement('p');card.className='source-card web-source preserve';
+            if(reference)card.id=`material-${run.id}-${source.id}`;
+            const title=document.createElement('a');title.href=source.url;title.target='_blank';title.rel='noopener noreferrer';title.textContent=(source.id?`[${source.id}] `:'')+source.title;
+            const meta=document.createElement('small');meta.textContent=`${source.provider==='bing_rss'?'Bing 搜索':source.provider==='searxng'?'SearXNG':'来源未标记'} · ${source.domain} · ${source.published_at?new Date(source.published_at).toLocaleDateString('zh-CN'):'发布时间未确认'} · ${source.read_status==='read'?'已读取原文':source.read_status==='unavailable'?'原文未读取':'搜索摘要'} · 来源历史分 ${Number(source.credibility_score??0.5).toFixed(2)}`;
+            const excerpt=document.createElement('span');excerpt.textContent=source.excerpt||source.snippet||'';
+            card.append(title,meta,excerpt);
+            if(reference){
+                const controls=document.createElement('span');controls.className='actions';
+                const status=document.createElement('small');status.setAttribute('role','status');
+                const choices=[['内容已核实','verified'],['发现内容错误','refuted'],['撤销核验','clear']];
+                for(const [label,verdict] of choices){
+                    const button=document.createElement('button');button.type='button';button.className='btn btn-outline';button.textContent=label;
+                    button.addEventListener('click',async()=>{
+                        for(const control of controls.children)control.disabled=true;
+                        status.textContent='正在保存核验…';
+                        try{
+                            const response=await apiFetch(`/api/runs/${encodeURIComponent(run.id)}/sources/${encodeURIComponent(source.id)}/review`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({verdict})});
+                            if(!response.ok)throw new Error(await response.text());
+                            const saved=await response.json();status.textContent=`已记录；后续检索的来源历史分为 ${Number(saved.credibility_score).toFixed(2)}。`;
+                        }catch(error){status.textContent=error.message||'核验未保存，请重试。';}
+                        finally{for(const control of controls.children)control.disabled=false;}
+                    });controls.append(button);
+                }
+                card.append(controls,status);
+            }
+            return card;
+        };
+        for(const source of used)byId('web-used').append(makeSource(source,true));
+        const others=webSources.filter(source=>!source.used);
+        byId('web-candidates').hidden=!others.length;
+        byId('web-candidates').querySelector('summary').textContent=`查看其他 ${others.length} 条检索结果`;
+        for(const source of others)byId('web-all').append(makeSource(source,false));
+    }
     if (materials) {
         byId('materials-title').textContent = `任务 ${run.id} · 引用材料`;
         for (const part of evidence) {
@@ -1852,9 +2019,9 @@ function renderMessages() {
         if (message.role === 'assistant' && message.kind === 'pending') {
             content.textContent = run ? taskState(run) : message.content;
         } else {
-            const known = new Set(evidenceFor(run).map(part => part.id));
-            for (const part of (message.content ?? '').split(/(\[\d+(?:\.\d+)*\])/)) {
-                const number = part.match(/^\[(\d+(?:\.\d+)*)\]$/)?.[1];
+            const known = new Set([...evidenceFor(run).map(part => part.id),...webSourcesFor(run).filter(source=>source.read_status==='read').map(source=>source.id)]);
+            for (const part of (message.content ?? '').split(/(\[W\d+\]|\[\d+(?:\.\d+)*\])/)) {
+                const number = part.match(/^\[(W\d+|\d+(?:\.\d+)*)\]$/)?.[1];
                 if (message.role === 'assistant' && known.has(number)) {
                     const link = document.createElement('a'); link.textContent = part;
                     link.href = `#material-${run.id}-${number}`;
@@ -1881,7 +2048,7 @@ function renderMessages() {
 		}
         if (message.role === 'assistant' && run) {
             const actions = document.createElement('div'); actions.className = 'actions';
-            if (run.evidence?.length || run.outline) addButton(actions,'查看本任务材料／提纲',()=>selectTask(run.id));
+            if (run.evidence?.length || run.outline || run.research?.sources?.length) addButton(actions,'查看本任务材料／来源',()=>selectTask(run.id));
             if (message.kind === 'outline' && message.outline_version === run.outline_version && run.status === 'awaiting_outline_approval' && (!current.conversation.active_run_id || current.conversation.active_run_id===run.id)) {
                 addButton(actions,'修改这份提纲',()=>{replyTarget={id:run.id,version:run.outline_version};syncComposer();topicEl.focus();}).disabled = posting || isPending();
                 addButton(actions,'确认这版，生成正文',()=>taskAction(run,'approve'),'btn btn-solid').disabled = posting || isPending();
@@ -1975,13 +2142,19 @@ async function loadConversation(epoch = viewEpoch) {
         byId('welcome').hidden=data.conversation.messages.length>0;
         const newestSynthesis = data.conversation.messages.slice().reverse()
             .find(message => data.runs[message.run_id]?.intent === 'synthesize')?.run_id ?? null;
-        if (newestSynthesis && newestSynthesis !== latestSynthesisID) {
+        const newestResearch=data.conversation.messages.slice().reverse()
+            .find(message=>data.runs[message.run_id]?.research && data.runs[message.run_id].research.status!=='disabled')?.run_id??null;
+        if (newestResearch && newestResearch !== latestResearchID) {
+            selectedRunID = newestResearch;
+            activeCitation = null;
+        } else if (newestSynthesis && newestSynthesis !== latestSynthesisID) {
             selectedRunID = newestSynthesis;
             activeCitation = null;
         } else if (!selectedRunID || !data.runs[selectedRunID]) {
             selectedRunID = newestSynthesis ?? Object.keys(data.runs).at(-1) ?? null;
         }
         latestSynthesisID = newestSynthesis;
+        latestResearchID = newestResearch;
         renderMessages(); renderSidebar(); syncComposer();
         stateEl.textContent=isPending() ? '当前对话正在处理消息…' : '可以继续发送消息。';
         if (isPending()) timer=setTimeout(()=>loadConversation(epoch),1000);
@@ -1996,7 +2169,7 @@ async function loadConversation(epoch = viewEpoch) {
 async function openConversation(id) {
     clearTimeout(timer); viewEpoch++; failures=0; conversationID=id; current=null;
     selectedRunID=null;replyTarget=null;renderedMessages='';renderedSidebar='';
-	latestSynthesisID=null;activeCitation=null;
+	latestSynthesisID=null;latestResearchID=null;activeCitation=null;
 	openAtEnd=true;
     topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';
     byId('new-task').checked=false;

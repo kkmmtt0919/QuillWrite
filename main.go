@@ -13,8 +13,8 @@ import (
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/store"
-	"writing-workbench/internal/writing"
 	"writing-workbench/internal/webresearch"
+	"writing-workbench/internal/writing"
 )
 
 func main() {
@@ -104,8 +104,27 @@ func main() {
 		return database.Save(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
 	}, httpapi.WithLongTermMemory(database, func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int, owner string, change memory.Change) error {
 		return database.SaveWithMemory(store.RunSnapshot{Runs: r, NextID: n, Conversations: c, NextConversationID: nc}, owner, change)
-	}), httpapi.WithPreferences(database), httpapi.WithWebResearch(webresearch.NewClient(os.Getenv("SEARXNG_BASE_URL")), database))
+	}), httpapi.WithPreferences(database), httpapi.WithWebResearch(webresearch.NewClient(configValue("SEARXNG_BASE_URL")), database))
 
 	log.Printf("Listening on http://%s", addr)
 	log.Fatal(http.Serve(listener, accounts.Handler(handler)))
+}
+
+// configValue follows the same local .env convention used for MOONSHOT_API_KEY.
+// Process environment variables take precedence for server deployments.
+func configValue(name string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	data, err := os.ReadFile(".env")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		if found && strings.TrimSpace(key) == name {
+			return strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+	return ""
 }

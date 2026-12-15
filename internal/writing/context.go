@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/webresearch"
 )
 
 // ActiveRun selects only successful writing state belonging to this conversation
@@ -52,6 +53,7 @@ func ContextFor(c Conversation, runs map[string]Run, includeTask bool) model.Pro
 			}
 			ctx.Outline = r.Outline
 			ctx.Materials = r.ContextMaterials()
+			ctx.WebSources = webresearch.ContextText(r.Research)
 			if r.Status == "completed" {
 				ctx.Draft = r.Result
 			}
@@ -103,6 +105,7 @@ func (r Run) PromptContext(history model.PromptContext) model.PromptContext {
 	history.EffectiveRequest = r.Requirements()
 	history.Outline = r.Outline
 	history.Materials = r.ContextMaterials()
+	history.WebSources = webresearch.ContextText(r.Research)
 	if r.Action == "revise_draft" {
 		history.Draft = r.Source
 	} else {

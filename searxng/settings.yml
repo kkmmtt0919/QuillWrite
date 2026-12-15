@@ -1,0 +1,29 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - baidu
+      - bing
+
+engines:
+  - name: baidu
+    engine: baidu
+    shortcut: bd
+    categories:
+      - general
+    disabled: false
+  - name: bing
+    engine: bing
+    shortcut: bi
+    categories:
+      - general
+    disabled: false
+
+search:
+  formats:
+    - html
+    - json
+
+server:
+  secret_key: "overridden-by-SEARXNG_SECRET"
+  limiter: false
+  image_proxy: false

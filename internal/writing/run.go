@@ -1,5 +1,7 @@
 package writing
 
+import "writing-workbench/internal/webresearch"
+
 type Material struct {
 	Name string `json:"name"`
 	Text string `json:"text"`
@@ -32,6 +34,7 @@ type Run struct {
 	Materials        []Material            `json:"materials,omitempty"`
 	Evidence         []EvidenceParagraph   `json:"evidence,omitempty"`
 	CitationWarnings []string              `json:"citation_warnings,omitempty"`
+	Research         *webresearch.Session  `json:"research,omitempty"`
 }
 
 type OutlineHistoryEntry struct {

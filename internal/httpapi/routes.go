@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -16,6 +17,7 @@ import (
 	intentrules "writing-workbench/internal/intent"
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/webresearch"
 	"writing-workbench/internal/writing"
 )
 
@@ -38,6 +40,8 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 	registerWebRoutes(mux, options)
 	mux.HandleFunc("POST /api/materials/parse", parseMaterialUpload)
 	mux.HandleFunc("GET /api/trends/baidu", baiduTrendsHandler())
+	mux.HandleFunc("GET /api/trends/douyin", douyinTrendsHandler())
+	mux.HandleFunc("GET /api/trends/weibo", weiboTrendsHandler())
 	// Called only while mu is held. The auth wrapper requires an identity in production.
 	ownsRun := func(r *http.Request, run writing.Run) bool {
 		owner := auth.UserID(r.Context())
@@ -50,6 +54,50 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		return true
 	}
+	mux.HandleFunc("POST /api/runs/{id}/sources/{source}/review", func(w http.ResponseWriter, r *http.Request) {
+		if options.webRepo == nil {
+			http.Error(w, "来源核验不可用", http.StatusServiceUnavailable)
+			return
+		}
+		var input struct {
+			Verdict string `json:"verdict"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || input.Verdict != "verified" && input.Verdict != "refuted" && input.Verdict != "clear" {
+			http.Error(w, "核验结果无效", 400)
+			return
+		}
+		mu.Lock()
+		run, ok := runs[r.PathValue("id")]
+		if !ok || !ownsRun(r, run) {
+			mu.Unlock()
+			http.Error(w, "找不到任务", 404)
+			return
+		}
+		var source webresearch.Source
+		found := false
+		if run.Research != nil {
+			for _, candidate := range run.Research.Sources {
+				if candidate.ID == r.PathValue("source") && candidate.ReadStatus == "read" {
+					source, found = candidate, true
+					break
+				}
+			}
+		}
+		mu.Unlock()
+		if !found {
+			http.Error(w, "找不到已读取的来源", 404)
+			return
+		}
+		score, err := options.webRepo.ReviewSource(auth.UserID(r.Context()), source.Domain, source.URL, input.Verdict)
+		if err != nil {
+			http.Error(w, "来源核验保存失败", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"credibility_score": score, "verdict": input.Verdict})
+	})
 	save := func(r map[string]writing.Run, n int) error { return saveAll(r, n, conversations, nextConversationID) }
 	currentTaskVersion := func(run writing.Run) bool {
 		active, ok := writing.ActiveRun(conversations[run.ConversationID], runs)
@@ -338,6 +386,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "index.html")
+	})
+	mux.HandleFunc("GET /favicon.png", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "favicon.png")
+	})
+	mux.HandleFunc("GET /favicon.svg", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "favicon.svg")
 	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		// id := r.URL.Query().Get("id")
@@ -630,6 +684,14 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			reject("长期记忆读取失败，请重试。", 503)
 			return
 		}
+		webEnabled := false
+		if options.webRepo != nil {
+			webEnabled, err = options.webRepo.WebEnabled(auth.UserID(r.Context()))
+			if err != nil {
+				reject("联网设置读取失败，请重试。", 503)
+				return
+			}
+		}
 		mu.Lock()
 
 		id := strconv.Itoa(nextID)
@@ -687,6 +749,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			run.Materials = active.Materials
 			run.Evidence = active.Evidence
+			run.Research = webresearch.Clone(active.Research)
 			if followup.Action == "revise_draft" {
 				run.Source = active.Result
 			}
@@ -721,11 +784,58 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		mu.Unlock()
 		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
 
-		runner := personalizedModel.WithContext(promptContext)
-		if run.Intent != "chat" && input.ConversationID != "" {
-			runner = personalizedModel.WithContext(run.PromptContext(promptContext))
-		}
 		go func(task writing.Run, referenceText string) {
+			task.Research = webresearch.Clone(task.Research)
+			if options.webRepo != nil && (task.Intent == "create" || task.Intent == "chat" || task.Action == "revise_outline" || task.Action == "revise_draft") {
+				switch {
+				case !webEnabled:
+					if task.Research == nil {
+						task.Research = &webresearch.Session{Status: "disabled", Message: "本轮关闭了联网搜索。"}
+					}
+				case options.webClient == nil || !options.webClient.Available():
+					if task.Research == nil {
+						task.Research = &webresearch.Session{Status: "unavailable", Message: "联网搜索服务尚未配置；本轮未检索网页。"}
+					}
+				default:
+					planRequest := task.Requirements()
+					if task.Action == "revise_outline" || task.Action == "revise_draft" {
+						planRequest = task.Topic
+					}
+					plan, planErr := personalizedModel.WithContext(promptContext).PlanResearch(planRequest, task.Intent)
+					if planErr != nil {
+						if task.Research == nil {
+							task.Research = &webresearch.Session{Status: "failed", Message: "检索规划失败；本轮未检索网页。"}
+						}
+					} else if plan.NeedSearch {
+						lookup := webresearch.LookupFunc(func(domain string) (float64, error) {
+							return options.webRepo.SourceCredibility(task.OwnerID, domain)
+						})
+						searchCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+						result := options.webClient.Research(searchCtx, planRequest, plan, lookup)
+						cancel()
+						task.Research = webresearch.Merge(task.Research, &result)
+					}
+				}
+			}
+			if task.Research != nil {
+				mu.Lock()
+				progress := task
+				progress.Research = webresearch.Clone(task.Research)
+				runs[task.ID] = progress
+				if err := save(runs, nextID); err != nil {
+					log.Printf("保存检索进度失败: %v", err)
+				}
+				mu.Unlock()
+			}
+			runContext := promptContext
+			if task.Intent != "chat" && task.ConversationID != "" {
+				runContext = task.PromptContext(promptContext)
+			} else {
+				if sources := webresearch.ContextText(task.Research); sources != "" {
+					runContext.WebSources = sources
+				}
+			}
+			runner := personalizedModel.WithContext(runContext)
 			generated := writing.GenerateInitial(task, referenceText, runner)
 			mu.Lock()
 			runs[task.ID] = generated
@@ -898,6 +1008,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		draftModel := personalizedModel.WithContext(approved.PromptContext(draftContext))
 		mu.Unlock()
 		go func(task writing.Run) {
+			task.Research = webresearch.Clone(task.Research)
 			generated := writing.GenerateDraft(task, draftModel)
 			mu.Lock()
 			runs[task.ID] = generated
