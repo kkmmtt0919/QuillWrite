@@ -874,6 +874,46 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
 #settings-feedback:empty,.memory-list-status:empty{display:none;}
 .send-key-hint{font-size:calc(12px + var(--ui-font-step,0px));color:var(--ink-faint);margin:4px 4px 8px;}
 
+
+/* Web sources */
+.web-source.source-card{padding:12px 10px;border:0;border-radius:12px;background:transparent;box-shadow:none;margin:0;min-width:0;line-height:1.45;}
+.web-source.source-card:hover{background:rgba(121,146,134,.10);}
+.web-source .source-meta{display:flex;align-items:center;gap:7px;min-width:0;margin:0 0 5px;font-size:12px;line-height:1.45;color:var(--ink-soft);}
+.source-meta .source-domain{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+.source-meta .source-date{white-space:nowrap;flex:none;}
+.source-meta .source-score{margin-left:auto;white-space:nowrap;flex:none;border:1px solid var(--border);border-radius:6px;padding:1px 5px;color:var(--ink-soft);font-size:11px;}
+.web-source .source-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--ink);font-weight:600;font-size:15px;line-height:1.4;text-decoration:none;overflow-wrap:anywhere;}
+.web-source .source-title:hover{text-decoration:underline;color:var(--ink-green-deep);}
+.web-source .source-excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;line-height:1.5;color:var(--ink-soft);margin-top:5px;white-space:normal;}
+.web-source .source-state{display:block;font-size:11px;line-height:1.4;color:var(--ink-soft);margin-top:4px;}
+.web-source .source-review{font-size:12px;color:var(--ink-soft);margin-top:6px;}
+.web-source .source-review summary,.web-candidates summary{cursor:pointer;}
+.web-source .source-review .actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;}
+.web-source .source-review .btn{font-size:11px;padding:4px 7px;}
+#web-used,#web-all{gap:2px;min-width:0;}
+#web-all .web-source{border-bottom:1px solid var(--border);border-radius:0;padding:9px 4px;}
+#web-all .source-excerpt{font-size:12px;-webkit-line-clamp:1;}
+.reference-resizer{position:absolute;top:0;bottom:0;right:calc(var(--reference-width) - 5px);width:10px;z-index:5;cursor:col-resize;touch-action:none;}
+.reference-resizer::after{content:'';position:absolute;top:calc(50% - 22px);left:3px;width:4px;height:44px;background:var(--border);border-radius:4px;transition:background .15s;}
+.reference-resizer:hover::after,.reference-resizer:focus-visible::after,.resizing-sidebar .reference-resizer::after{background:var(--green-2);}
+.reference-resizer:focus-visible{outline:2px solid var(--green-2);outline-offset:-2px;}
+.app-shell.references-collapsed .reference-resizer,.app-shell:has(#workspace[hidden]) .reference-resizer,.app-shell:has(#task-sidebar[hidden]) .reference-resizer{display:none;}
+@media(min-width:961px){
+  .app-shell:not(.references-collapsed):not(.sidebar-collapsed):has(#task-sidebar:not([hidden])){grid-template-columns:var(--sidebar-width) minmax(0,1fr) var(--reference-width);}
+  .app-shell.sidebar-collapsed:not(.references-collapsed):has(#task-sidebar:not([hidden])){grid-template-columns:minmax(0,1fr) var(--reference-width);}
+  .aside{padding:24px 18px;}
+}
+@media(max-width:960px){
+  .reference-resizer{display:none;}
+  .app-shell:not(.sidebar-collapsed):not(.references-collapsed):has(#task-sidebar:not([hidden])){grid-template-columns:var(--sidebar-width) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;}
+  .app-shell.sidebar-collapsed:not(.references-collapsed):has(#task-sidebar:not([hidden])){grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;}
+  .app-shell .aside{grid-column:2;grid-row:2;max-height:35dvh;min-width:0;border-top:1px solid var(--border);border-left:0;}
+  .app-shell.sidebar-collapsed .aside{grid-column:1;}
+}
+@media(max-width:600px){
+  .app-shell .aside{width:100%;max-height:420px;}
+}
+
 </style>
 </head>
 <body>
@@ -997,6 +1037,7 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
         </section>
       </main>
 
+      <div id="reference-resizer" class="reference-resizer" role="separator" aria-label="调整右侧引用栏宽度" aria-controls="task-sidebar" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="600" aria-valuenow="340" tabindex="0" title="拖动调整右栏宽度，双击恢复"></div>
       <aside id="task-sidebar" class="aside" aria-label="本次任务的材料与提纲">
         <div class="references-head"><h2 class="aside-title">引用与提纲</h2><button id="collapse-references" class="ico-btn" type="button" aria-label="收起引用与提纲" aria-controls="task-sidebar" title="收起引用与提纲"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M15 4v16" stroke-linecap="round"/></svg></button></div><div class="aside-rule"></div>
         <div id="sidebar-empty" class="source-card sidebar-empty"><p>综合材料、联网来源与创作提纲会显示在这里。</p><p>点击正文中的有效编号，即可定位并高亮对应来源。</p></div>
@@ -1498,6 +1539,60 @@ let sidebarWidth=Number.isFinite(storedSidebarWidth)?Math.min(maxSidebarWidth,Ma
 let sidebarCollapsed=sidebarStorage.read('sidebarCollapsed','false')==='true';
 let referencesCollapsed=true;
 const referenceOverrides=new Map();
+const storedReferenceWidth=Number(sidebarStorage.read('referenceWidth',340));
+let referenceWidth=Number.isFinite(storedReferenceWidth)?Math.max(280,Math.min(600,storedReferenceWidth)):340;
+let referenceDrag=null;
+function referenceBounds(){
+    const navigation=sidebarCollapsed?0:sidebarWidth;
+    return {min:280,max:Math.max(280,Math.min(600,window.innerWidth-navigation-320))};
+}
+function applyReferenceWidth(){
+    const bounds=referenceBounds();
+    const width=Math.max(bounds.min,Math.min(bounds.max,referenceWidth));
+    document.documentElement.style.setProperty('--reference-width',width+'px');
+    const handle=byId('reference-resizer');
+    handle.setAttribute('aria-valuemax',String(bounds.max));
+    handle.setAttribute('aria-valuenow',String(width));
+    handle.setAttribute('aria-valuetext',width+'像素');
+    return width;
+}
+function setReferenceWidth(width){
+    const bounds=referenceBounds();
+    referenceWidth=Math.round(Math.max(bounds.min,Math.min(bounds.max,width)));
+    applyReferenceWidth();
+}
+function finishReferenceDrag(cancelled=false){
+    if(!referenceDrag)return;
+    const drag=referenceDrag;referenceDrag=null;
+    if(cancelled){referenceWidth=drag.saved;applyReferenceWidth();}
+    else sidebarStorage.write('referenceWidth',referenceWidth);
+    document.body.classList.remove('resizing-sidebar');
+    const handle=byId('reference-resizer');
+    if(handle.hasPointerCapture(drag.id))handle.releasePointerCapture(drag.id);
+}
+const referenceHandle=byId('reference-resizer');
+referenceHandle.addEventListener('pointerdown',event=>{
+    if(!event.isPrimary||event.button!==0||window.innerWidth<=960)return;
+    event.preventDefault();
+    referenceDrag={id:event.pointerId,x:event.clientX,width:applyReferenceWidth(),saved:referenceWidth};
+    referenceHandle.setPointerCapture(event.pointerId);
+    document.body.classList.add('resizing-sidebar');
+});
+referenceHandle.addEventListener('pointermove',event=>{
+    if(referenceDrag?.id===event.pointerId)setReferenceWidth(referenceDrag.width+referenceDrag.x-event.clientX);
+});
+referenceHandle.addEventListener('pointerup',()=>finishReferenceDrag());
+referenceHandle.addEventListener('pointercancel',()=>finishReferenceDrag(true));
+referenceHandle.addEventListener('lostpointercapture',()=>finishReferenceDrag(true));
+referenceHandle.addEventListener('dblclick',()=>{referenceWidth=340;applyReferenceWidth();sidebarStorage.write('referenceWidth',referenceWidth);});
+referenceHandle.addEventListener('keydown',event=>{
+    const bounds=referenceBounds(),width=applyReferenceWidth();
+    const widths={ArrowLeft:width+10,ArrowRight:width-10,Home:bounds.min,End:bounds.max};
+    if(!(event.key in widths))return;
+    event.preventDefault();setReferenceWidth(widths[event.key]);sidebarStorage.write('referenceWidth',referenceWidth);
+});
+window.addEventListener('resize',()=>{if(window.innerWidth<=960)finishReferenceDrag(true);applyReferenceWidth();});
+
 let sidebarDrag=null;
 let listRequest=0,searchTimer;
 let conversationMenuTarget=null,conversationAction=null,conversationActionBusy=false,conversationReturnID=null;
@@ -1593,6 +1688,7 @@ byId('conversation-action-form').addEventListener('submit',async event=>{
 
 
 function applySidebarLayout(){
+    applyReferenceWidth();
     document.documentElement.style.setProperty('--sidebar-width',sidebarWidth+'px');
     document.querySelector('.app-shell').classList.toggle('sidebar-collapsed',Boolean(identity&&sidebarCollapsed));
     document.querySelector('.app-shell').classList.toggle('references-collapsed',Boolean(identity&&referencesCollapsed));
@@ -1942,13 +2038,43 @@ function renderSidebar() {
         byId('web-title').textContent=`任务 ${run.id} · 联网来源`;
         byId('web-status').textContent=research.status==='searching'?'正在搜索并读取网页来源…':`${research.provider==='deepseek'?'DeepSeek 搜索 · ':''}${research.status==='failed'?'检索失败 · ':''}搜索 ${research.search_count} 次，得到 ${research.candidate_count} 条候选，实际引用 ${used.length} 篇。${research.message||''}`;
         const makeSource=(source,reference)=>{
-            const card=document.createElement('p');card.className='source-card web-source preserve';
-            if(reference)card.id=`material-${run.id}-${source.id}`;
-            const title=document.createElement('a');title.href=source.url;title.target='_blank';title.rel='noopener noreferrer';title.textContent=(source.id?`[${source.id}] `:'')+source.title;
-            const meta=document.createElement('small');meta.textContent=`${source.provider==='deepseek'?'DeepSeek 搜索':source.provider==='bing_rss'?'Bing 搜索':source.provider==='searxng'?'SearXNG':'来源未标记'} · ${source.domain} · ${source.published_at?new Date(source.published_at).toLocaleDateString('zh-CN'):'发布时间未确认'}${source.recent_confirmed?' · 近期已确认':''} · ${source.read_status==='read'?'已读取原文':source.read_status==='unavailable'?'原文未读取':'搜索摘要'} · 来源历史分 ${Number(source.credibility_score??0.5).toFixed(2)}`;
-            const excerpt=document.createElement('span');excerpt.textContent=source.excerpt||source.snippet||'';
-            card.append(title,meta,excerpt);
+            const card=document.createElement('p');card.className='source-card web-source';
+            if(reference)card.id='material-'+run.id+'-'+source.id;
+            const meta=document.createElement('span');meta.className='source-meta';
+            const domain=document.createElement('span');domain.className='source-domain';domain.textContent=source.domain||'网页来源';
+            const date=document.createElement('span');date.className='source-date';
+            const published=source.published_at?new Date(source.published_at):null;
+            date.textContent=published&&!Number.isNaN(published.getTime())?published.toLocaleDateString('zh-CN'):'日期未确认';
+            meta.append(domain,document.createTextNode(' · '),date);
+            if(Number.isFinite(source.credibility_score)){
+                const score=document.createElement('span');score.className='source-score';
+                score.textContent=Math.round(source.credibility_score*100)+' 分';
+                score.title='来源历史核验评分，满分 100，未知来源默认 50 分';
+                score.setAttribute('aria-label',score.title+'，当前 '+score.textContent);meta.append(score);
+            }
+            const title=document.createElement('a');title.className='source-title';title.href=source.url;title.target='_blank';title.rel='noopener noreferrer';
+            title.textContent=(reference&&source.id?'['+source.id+'] ':'')+(source.title||'网页');
+            title.title=title.textContent;
+            const excerpt=document.createElement('span');excerpt.className='source-excerpt';
+            let text=(source.excerpt||source.snippet||'').replace(/\s+/g,' ').trim();
+            const plainTitle=(source.title||'').replace(/\s+/g,' ').trim();
+            text=text.replace(/^#+\s*/, '');
+            if(plainTitle&&text.toLocaleLowerCase().startsWith(plainTitle.toLocaleLowerCase())){
+                text=text.slice(plainTitle.length).replace(/^[\s:：|—–-]+/,'');
+            }
+            const chars=Array.from(text);
+            excerpt.textContent=chars.length>100?chars.slice(0,100).join('')+'…':text;
+            const state=document.createElement('small');state.className='source-state';
+            const provider=source.provider==='deepseek'?'DeepSeek 搜索':source.provider==='bing_rss'?'Bing 搜索':source.provider==='searxng'?'SearXNG':'网页搜索';
+            const read=reference?'已引用':source.read_status==='read'?(source.id?'可引用 · 已读取':'已读取'):source.read_status==='unavailable'?'正文未读取':'仅搜索摘要';
+            state.textContent=provider+' · '+read+(source.recent_confirmed?' · 近期已确认':'');
+            card.append(meta,title);
+            if(excerpt.textContent)card.append(excerpt);
+            card.append(state);
             if(reference){
+                const review=document.createElement('details');review.className='source-review';
+                const summary=document.createElement('summary');summary.textContent='核验来源';review.append(summary);
+                card.append(review);
                 const controls=document.createElement('span');controls.className='actions';
                 const status=document.createElement('small');status.setAttribute('role','status');
                 const choices=[['内容已核实','verified'],['发现内容错误','refuted'],['撤销核验','clear']];
@@ -1965,12 +2091,15 @@ function renderSidebar() {
                         finally{for(const control of controls.children)control.disabled=false;}
                     });controls.append(button);
                 }
-                card.append(controls,status);
+                review.append(controls,status);
             }
             return card;
         };
         for(const source of used)byId('web-used').append(makeSource(source,true));
         const others=webSources.filter(source=>!source.used);
+        if(byId('web-candidates').dataset.runId!==String(run.id)){
+            byId('web-candidates').open=false;byId('web-candidates').dataset.runId=String(run.id);
+        }
         byId('web-candidates').hidden=!others.length;
         byId('web-candidates').querySelector('summary').textContent=`查看其他 ${others.length} 条检索结果`;
         for(const source of others)byId('web-all').append(makeSource(source,false));
