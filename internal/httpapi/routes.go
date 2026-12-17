@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -545,6 +546,11 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 
 		var unified *model.Understanding
+		var requestWebEnabled bool
+		currentEvidence := model.UnderstandingEvidence{Source: input.Source}
+		for i, material := range input.Materials {
+			currentEvidence.Materials = append(currentEvidence.Materials, model.UnderstandingMaterial{Number: i + 1, Text: material.Text})
+		}
 		if accepted != nil {
 			webAllowed := false
 			if options.webRepo != nil && options.webClient != nil {
@@ -556,6 +562,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				}
 			}
 			accepted.Latency.web(webAllowed)
+			requestWebEnabled = webAllowed
 			// Explicit new writing with no active task, attachments or web
 			// access can use the existing deterministic intent rule.
 			if !webAllowed && !hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
@@ -586,9 +593,13 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					understandingContext.WebSources = ""
 				}
 				u, err := understandingModel.WithContext(understandingContext).Understand(input.Topic, strings.TrimSpace(input.Source) != "", names,
-					hasActive && active.Outline != "", hasActive && active.Status == "completed" && active.Result != "", webAllowed, accepted.delta)
+					hasActive && active.Outline != "", hasActive && active.Status == "completed" && active.Result != "", webAllowed, accepted.delta, currentEvidence)
 				logStage(accepted.RunID, "消息理解", time.Since(started), accepted.Calls.Load())
 				if err != nil {
+					if errors.Is(err, model.ErrContextTooLarge) {
+						reject("当前内容超出处理范围，请缩短原文或减少附件后重试。", 422)
+						return
+					}
 					reject("消息理解失败，请重试。", 502)
 					return
 				}
@@ -598,6 +609,13 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				}
 				if hasActive && (u.Action == "revise_draft" || u.Action == "revise_outline" || u.Action == "approve") {
 					u.Intent = active.Intent
+				}
+				if u.Action == "chat" && u.NeedSearch && (strings.TrimSpace(input.Source) != "" || len(input.Materials) > 0) && !materialWebRequested(input.Topic) {
+					// No unverified text was streamed for the search route. Answer from
+					// the supplied evidence in a separate, non-search call.
+					u.NeedSearch = false
+					u.Queries = nil
+					u.MaterialAnswer = true
 				}
 				unified = &u
 			}
@@ -729,13 +747,19 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 
-		personalizedModel, personalizeErr := personalize(options, localModel, auth.UserID(r.Context()), input.Topic, intent)
+		personalizedModel := localModel
+		var personalizeErr error
+		// A validated ordinary chat already contains its reply. No second model
+		// call or preference lookup is needed to copy that result.
+		if unified == nil || unified.Action != "chat" || unified.NeedSearch || unified.MaterialAnswer {
+			personalizedModel, personalizeErr = personalize(options, localModel, auth.UserID(r.Context()), input.Topic, intent)
+		}
 		if personalizeErr != nil {
 			reject("长期记忆读取失败，请重试。", 503)
 			return
 		}
-		webEnabled := false
-		if options.webRepo != nil {
+		webEnabled := requestWebEnabled
+		if options.webRepo != nil && (accepted == nil || options.webClient == nil) {
 			webEnabled, err = options.webRepo.WebEnabled(auth.UserID(r.Context()))
 			if err != nil {
 				reject("联网设置读取失败，请重试。", 503)
@@ -939,7 +963,17 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			generationStarted := time.Now()
 			var generated writing.Run
-			if unified != nil && unified.Action == "chat" && !unified.NeedSearch {
+			if unified != nil && unified.MaterialAnswer {
+				generated = task
+				answer, err := runner.AnswerMaterials(input.Topic, currentEvidence)
+				if err != nil {
+					generated.Status = "failed"
+					generated.Result = "材料回答失败，请重试。"
+				} else {
+					generated.Status = "completed"
+					generated.Result = answer
+				}
+			} else if unified != nil && unified.Action == "chat" && !unified.NeedSearch {
 				generated = task
 				generated.Status = "completed"
 				generated.Result = unified.Reply

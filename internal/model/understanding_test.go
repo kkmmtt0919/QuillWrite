@@ -40,3 +40,23 @@ func TestUnderstandingStreamsOnlyValidatedChat(t *testing.T) {
 		t.Fatal("invalid routing leaked")
 	}
 }
+
+func TestUnderstandingRejectsAmbiguousChatHeaders(t *testing.T) {
+	for _, header := range []string{
+		`{"action":"chat","intent":"chat"}`,
+		`{"action":"chat","intent":"chat","need_search":null}`,
+		`{"action":"chat","intent":"chat","need_search":"false"}`,
+		`{"action":"chat","intent":"create","need_search":false}`,
+	} {
+		var visible strings.Builder
+		_, err := readUnderstanding(strings.NewReader(understandingStream(header[:len(header)/2], header[len(header)/2:]+"\n不可泄漏")), false, false, true, 0, func(s string) { visible.WriteString(s) })
+		if err == nil || visible.Len() != 0 {
+			t.Fatalf("accepted invalid header %s", header)
+		}
+	}
+	var visible strings.Builder
+	_, err := readUnderstanding(strings.NewReader(`data: {"choices":[{"delta":{"content":"{\\\"action\\\":\\\"chat\\\""}}]}`+"\n\ndata: [DONE]\n\n"), false, false, true, 0, func(s string) { visible.WriteString(s) })
+	if err == nil || visible.Len() != 0 {
+		t.Fatal("truncated header leaked")
+	}
+}

@@ -667,6 +667,7 @@ body{overflow:hidden;}
   background:transparent;border:0;border-radius:0;box-shadow:none;
 }
 #messages{flex:none;overflow:visible;max-height:none;padding:0;gap:20px;scrollbar-gutter:auto;}
+#latest-reply{align-self:center;flex:none;margin:4px 12px;}
 .welcome{flex:none;margin:auto 0;padding:36px 16px;}
 .draft-message,.draft-message:last-child{padding:14px 18px;border:0;border-radius:16px;box-shadow:none;}
 .user-message{align-self:flex-end;max-width:85%;background:rgba(239,230,211,.7);}
@@ -1118,6 +1119,7 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
             <div id="welcome" class="welcome"><h2 class="type-heading">落笔处，自有山河</h2><p class="type-en">A quiet space for your words.</p><p class="draft-body">从一个问题、一段原文，或一份材料开始。<br>普通问答、新写、改写与材料综合，都可以在这里继续。</p></div>
             <div id="messages" class="stack" aria-label="当前对话的消息"></div>
           </div>
+          <button id="latest-reply" type="button" class="btn btn-outline" hidden>回到最新</button>
           <form id="composer" class="composer">
               <details id="source-entry" class="source-entry">
                 <summary>添加原文</summary>
@@ -1495,26 +1497,41 @@ function bindLatency(t,receipt,status=202){
 function latencyBody(id){
     const t=latencyRuns.get(id);if(!t||'body_dom' in t.points)return;
     latencyPoint(t,'body_dom');
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{latencyPoint(t,'body_paint_opportunity');if(t.outcome&&!t.hidden)emitLatency(t);}));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{if(latencyRuns.get(id)!==t)return;latencyPoint(t,'body_paint_opportunity');if(t.outcome&&!t.hidden)emitLatency(t);}));
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&activeLatency)activeLatency.hidden=true;});
 const liveReplies=new Map(),replyStreams=new Map();
 function closeReplyStreams(){
     for(const stream of replyStreams.values())stream.close();
-    replyStreams.clear();liveReplies.clear();latencyRuns.clear();latencyAttempts.length=0;activeLatency=null;
+    for(const live of liveReplies.values())if(live.frame)cancelAnimationFrame(live.frame);
+    replyStreams.clear();liveReplies.clear();messageNodes.clear();latencyRuns.clear();latencyAttempts.length=0;activeLatency=null;
+    byId('latest-reply').hidden=true;
 }
 function watchReply(id,epoch){
-    if(!id||replyStreams.has(id)||epoch!==viewEpoch)return;
+    if(!id||replyStreams.has(id)||liveReplies.get(id)?.ended||epoch!==viewEpoch)return;
     const stream=new EventSource('/api/runs/'+encodeURIComponent(id)+'/events');
     replyStreams.set(id,stream);
-    const live={phase:'accepted',text:''};liveReplies.set(id,live);
-    stream.onopen=()=>{latencyPoint(latencyRuns.get(id),'sse_open');live.text='';};
-    const refresh=()=>{if(epoch===viewEpoch){renderedMessages='';renderMessages();}};
-    stream.addEventListener('stage',event=>{if(epoch!==viewEpoch)return;live.phase=JSON.parse(event.data);refresh();});
-    stream.addEventListener('delta',event=>{if(epoch!==viewEpoch)return;const part=JSON.parse(event.data);if(part.trim())latencyPoint(latencyRuns.get(id),'first_delta');live.text+=part;refresh();});
+    const live=liveReplies.get(id)||{phase:'accepted',text:'',frame:0};liveReplies.set(id,live);
+    const valid=()=>epoch===viewEpoch&&replyStreams.get(id)===stream;
+    stream.onopen=()=>{if(!valid())return;latencyPoint(latencyRuns.get(id),'sse_open');live.replay='';};
+    const refresh=()=>{if(!valid()||live.frame)return;live.frame=requestAnimationFrame(()=>{live.frame=0;if(valid())renderMessages();});};
+    stream.addEventListener('stage',event=>{if(!valid())return;live.phase=JSON.parse(event.data);refresh();});
+    stream.addEventListener('delta',event=>{
+        if(!valid())return;const part=JSON.parse(event.data);if(part.trim())latencyPoint(latencyRuns.get(id),'first_delta');
+        if(live.replay!==null&&live.replay!==undefined){
+            live.replay+=part;
+            if(live.text.startsWith(live.replay))return;
+            if(live.replay.startsWith(live.text))live.text=live.replay;
+            else live.text=live.replay;
+            live.replay=null;
+        }else live.text+=part;
+        refresh();
+    });
     stream.addEventListener('end',()=>{
+        if(!valid())return;
         latencyPoint(latencyRuns.get(id),'sse_end');
-        stream.close();replyStreams.delete(id);liveReplies.delete(id);
+        if(live.frame){cancelAnimationFrame(live.frame);live.frame=0;}
+        live.ended=true;renderMessages();stream.close();replyStreams.delete(id);
         if(epoch===viewEpoch)loadConversation(epoch);
     });
     // EventSource reconnects to the same run. Polling remains a fallback.
@@ -1522,7 +1539,8 @@ function watchReply(id,epoch){
 let viewEpoch = 0;
 let timer;
 let failures = 0;
-let renderedMessages = '';
+// Retained for the original read-only rendering benchmark.
+let renderedMessages='';
 let renderedSidebar = '';
 let openAtEnd = true;
 let latestSidebarRunID = null;
@@ -1798,7 +1816,7 @@ byId('conversation-dialog').addEventListener('close',()=>{conversationAction=nul
 function resetDeletedConversation(id){
     if(conversationID!==id)return;
     clearTimeout(timer);viewEpoch++;conversationID=null;current=null;selectedRunID=null;replyTarget=null;
-    failures=0;renderedMessages='';renderedSidebar='';openAtEnd=true;latestSidebarRunID=null;activeCitation=null;
+    failures=0;renderedSidebar='';openAtEnd=true;latestSidebarRunID=null;activeCitation=null;
     for(const name of ['topic','source','materials'])byId(name).value='';
     byId('source-entry').open=false;byId('selected-materials').textContent='';byId('messages').replaceChildren();
     byId('task-topic').textContent='新对话';byId('task-id').textContent='';byId('welcome').hidden=false;
@@ -1992,7 +2010,7 @@ function clearPrivateView() {
     privateRequests.abort(); privateRequests = new AbortController();
     clearTimeout(timer); authEpoch++; viewEpoch++;
     conversationID=null; current=null; selectedRunID=null; replyTarget=null;
-    posting=false; failures=0; renderedMessages=''; renderedSidebar='';
+    posting=false; failures=0; renderedSidebar='';
     openAtEnd=true; latestSidebarRunID=null; activeCitation=null;
     for (const id of ['messages','conversation-list','run-materials','web-used','web-all','outline-history-versions']) byId(id).replaceChildren();
     for (const id of ['topic','source','materials','auth-password']) byId(id).value='';
@@ -2098,6 +2116,7 @@ byId('auth-cancel').addEventListener('click',()=>{if(identity)showWorkspace();})
 function showError(message) { errorEl.textContent = message; errorEl.hidden = false; }
 function isPending() { return Boolean(localSend?.state==='accepted'||current?.conversation.messages.some(message => message.kind === 'pending')); }
 function syncComposer() {
+    for(const button of byId('messages').querySelectorAll('[data-busy-action]'))button.disabled=posting||isPending();
     byId('save-memory').disabled = posting || isPending() || !conversationID;
     byId('memory-enabled').disabled = posting || isPending() || !conversationID;
     byId('memory-turns').disabled = posting || isPending() || !conversationID;
@@ -2265,23 +2284,15 @@ function renderSidebar() {
     highlightCitation();
 }
 
-function renderMessages() {
-    const view=current??{conversation:{messages:[]},runs:{}};
-    const messages=[...view.conversation.messages];
-    if(localSend&&!messages.some(m=>m.client_id===localSend.id)){
-        messages.push({id:'local-'+localSend.id,role:'user',content:localSend.topic,local:true,files:localSend.files.map(f=>f.name)});
-        messages.push({id:'local-reply-'+localSend.id,role:'assistant',kind:'pending',content:localSend.label,local:true});
-    }
-    const key = JSON.stringify([current,localSend?.id,localSend?.state,localSend?.label,Array.from(liveReplies)]);
-    if (key === renderedMessages) return;
-    const messagesEl = byId('messages');
-    const scrollEl = byId('chat-history');
-    renderedMessages = key;
-    const previousScrollTop = scrollEl.scrollTop;
-    const follow = openAtEnd || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80;
-    openAtEnd = false;
-    messagesEl.replaceChildren();
-    for (const message of messages) {
+const messageNodes=new Map();
+let messageNodesEpoch=-1;
+function updateLatestButton(){
+    const scroll=byId('chat-history'),button=byId('latest-reply');
+    button.hidden=!liveReplies.size||scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;
+}
+byId('chat-history').addEventListener('scroll',updateLatestButton,{passive:true});
+byId('latest-reply').addEventListener('click',()=>{const scroll=byId('chat-history');scroll.scrollTop=scroll.scrollHeight;updateLatestButton();});
+function createMessageNode(message,view){
         const fieldset = document.createElement('section');
         fieldset.className='draft-message '+(message.role==='user' ? 'user-message' : 'assistant-message');
         fieldset.dataset.messageId = message.id;
@@ -2361,10 +2372,59 @@ function renderMessages() {
         if(message.role==='assistant'&&message.kind==='memory'){
             const actions=document.createElement('div');actions.className='actions';addButton(actions,'管理长期记忆',()=>openLongTermSettings('memory'));fieldset.append(actions);
         }
-        messagesEl.append(fieldset);
-        if(message.role==='assistant'&&((message.kind==='pending'&&liveReplies.get(message.run_id)?.text.trim())||(message.kind==='reply'&&message.content?.trim())))latencyBody(message.run_id);
+
+    for(const button of fieldset.querySelectorAll('button')){
+        if(['修改这份提纲','确认这版，生成正文','按已确认的提纲重试正文'].includes(button.textContent))button.dataset.busyAction='';
     }
-    scrollEl.scrollTop = follow ? scrollEl.scrollHeight : previousScrollTop;
+    return fieldset;
+}
+function updatePendingNode(node,message,view){
+    const content=node.querySelector('[data-message-content]');
+    const live=liveReplies.get(message.run_id),run=view.runs[message.run_id];
+    const labels={accepted:'已接收，等待处理…',understanding:'正在理解消息…',searching:'正在检索网页…',generating:'正在生成回复…'};
+    const text=live?.text || (live?labels[live.phase]||'正在处理…':run?taskState(run):message.content)||'';
+    const old=content.textContent;
+    if(old!==text){if(live?.text&&content.firstChild?.nodeType===Node.TEXT_NODE&&text.startsWith(old))content.firstChild.appendData(text.slice(old.length));else content.textContent=text;}
+    if(live?.text.trim())latencyBody(message.run_id);
+}
+function bindLocalMessageNodes(id,receipt){
+    for(const [oldID,newID] of [['local-'+id,receipt.message_id],['local-reply-'+id,receipt.reply_message_id]]){
+        const record=messageNodes.get(oldID);if(!record||!newID)continue;
+        messageNodes.delete(oldID);record.node.dataset.messageId=newID;messageNodes.set(newID,record);
+    }
+}
+function renderMessages(){
+    const view=current??{conversation:{messages:[]},runs:{}};
+    const messages=[...view.conversation.messages];
+    if(localSend&&!messages.some(m=>m.client_id===localSend.id)){
+        messages.push({id:localSend.receipt?.message_id||'local-'+localSend.id,role:'user',content:localSend.topic,local:true,files:localSend.files.map(f=>f.name)});
+        messages.push({id:localSend.receipt?.reply_message_id||'local-reply-'+localSend.id,role:'assistant',kind:'pending',run_id:localSend.receipt?.run_id,content:localSend.label,local:true});
+    }
+    const host=byId('messages'),scroll=byId('chat-history');
+    if(messageNodesEpoch!==viewEpoch){messageNodes.clear();host.replaceChildren();messageNodesEpoch=viewEpoch;}
+    const previous=scroll.scrollTop,selection=window.getSelection();
+    const follow=openAtEnd||((scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80)&&(!selection||selection.isCollapsed));
+    openAtEnd=false;
+    const wanted=new Set(messages.map(m=>m.id));
+    for(const [id,record] of messageNodes)if(!wanted.has(id)){record.node.remove();messageNodes.delete(id);}
+    let cursor=host.firstChild;
+    for(const message of messages){
+        const run=view.runs[message.run_id];let record=messageNodes.get(message.id);
+        const pending=message.role==='assistant'&&message.kind==='pending';
+        const key=pending?'pending':(record&&record.message===message&&record.run===run&&record.localState===(message.local?localSend?.state:null)?record.key:JSON.stringify([message,run,message.local?localSend?.state:null]));
+        if(!record||record.key!==key){
+            const node=createMessageNode(message,view);
+            if(record){if(cursor===record.node)cursor=record.node.nextSibling;record.node.remove();}
+            record={node,key,message,run,localState:message.local?localSend?.state:null};messageNodes.set(message.id,record);
+        }else{record.message=message;record.run=run;}
+        if(record.node!==cursor)host.insertBefore(record.node,cursor);
+        cursor=record.node.nextSibling;
+        if(pending)updatePendingNode(record.node,message,view);
+        else if(message.role==='assistant'&&message.kind==='reply'&&message.content?.trim())latencyBody(message.run_id);
+        for(const button of record.node.querySelectorAll('[data-busy-action]'))button.disabled=posting||isPending();
+    }
+    if(follow)scroll.scrollTop=scroll.scrollHeight;else scroll.scrollTop=previous;
+    updateLatestButton();
 }
 
 async function refreshList() {
@@ -2420,6 +2480,12 @@ async function loadConversation(epoch = viewEpoch) {
         const data = await response.json();
         if (epoch !== viewEpoch) return;
         current=data; failures=0;
+        for(const message of data.conversation.messages){
+            if(message.role==='assistant'&&message.kind!=='pending'&&liveReplies.has(message.run_id)){
+                const live=liveReplies.get(message.run_id);if(live.frame)cancelAnimationFrame(live.frame);
+                replyStreams.get(message.run_id)?.close();replyStreams.delete(message.run_id);liveReplies.delete(message.run_id);
+            }
+        }
         if(localSend&&data.conversation.messages.some(m=>m.client_id===localSend.id))localSend=null;
         for(const message of data.conversation.messages){
             const run=data.runs[message.run_id];
@@ -2453,7 +2519,7 @@ async function loadConversation(epoch = viewEpoch) {
 async function openConversation(id) {
     closeReplyStreams();localSend=null;
     clearTimeout(timer); viewEpoch++; failures=0; conversationID=id; current=null;
-    selectedRunID=null;replyTarget=null;renderedMessages='';renderedSidebar='';
+    selectedRunID=null;replyTarget=null;renderedSidebar='';
 	latestSidebarRunID=null;activeCitation=null;
 	openAtEnd=true;
     topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';
@@ -2486,7 +2552,7 @@ async function taskAction(run,action,feedback) {
         else {replyTarget=null;topicEl.value='';}
         await loadConversation(epoch);await refreshList();
     } catch(error) {if(epoch===viewEpoch)showError('请求失败，请刷新查看当前任务状态后重试。');}
-    finally {if(epoch===viewEpoch){posting=false;syncComposer();renderedMessages='';if(current)renderMessages();}}
+    finally {if(epoch===viewEpoch){posting=false;syncComposer();if(current)renderMessages();}}
 }
 
 byId('composer').addEventListener('submit',async event=>{
@@ -2502,12 +2568,12 @@ byId('composer').addEventListener('submit',async event=>{
     const sending=localSend;
     const timing=startLatency(sending.id);
     posting=true;errorEl.hidden=true;byId('welcome').hidden=true;openAtEnd=true;
-    renderedMessages='';renderMessages();latencyPoint(timing,'local_dom');syncComposer();
+    renderMessages();latencyPoint(timing,'local_dom');syncComposer();
     const stillHere=()=>epoch===viewEpoch&&localSend===sending;
     const fail=message=>{
         if(!stillHere())return;
         latencyPoint(timing,'failed');publishLatency(timing,'failed');
-        sending.state='failed';sending.label=message;renderedMessages='';renderMessages();showError(message);
+        sending.state='failed';sending.label=message;renderMessages();showError(message);
     };
     const lookup=async()=>{
         const response=await apiFetch('/api/conversations/'+encodeURIComponent(conversationID)+'/messages/'+encodeURIComponent(sending.id),{signal:AbortSignal.timeout(8000)});
@@ -2529,7 +2595,7 @@ byId('composer').addEventListener('submit',async event=>{
             if(!sending.payload){
                 let materials=[];
                 if(files.length){
-                    sending.label='正在上传附件…';renderedMessages='';renderMessages();
+                    sending.label='正在上传附件…';renderMessages();
                     const upload=new FormData();for(const file of files)upload.append('files',file,file.name);
                     const parsed=await apiFetch('/api/materials/parse',{method:'POST',body:upload});
                     if(!stillHere())return;
@@ -2539,7 +2605,7 @@ byId('composer').addEventListener('submit',async event=>{
                 }
                 sending.payload={conversation_id:conversationID,client_message_id:sending.id,topic,source,materials,new_task:newTask};
             }
-            sending.label='正在发送…';sending.state='sending';renderedMessages='';renderMessages();
+            sending.label='正在发送…';sending.state='sending';renderMessages();
             sending.uncertain=true;
             const response=await apiFetch('/api/runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sending.payload),signal:AbortSignal.timeout(15000)});
             if(!stillHere())return;
@@ -2550,9 +2616,11 @@ byId('composer').addEventListener('submit',async event=>{
         }
         if(!stillHere())return;
         bindLatency(timing,receipt,receiptStatus);
+        sending.receipt=receipt;bindLocalMessageNodes(sending.id,receipt);
         sending.state='accepted';sending.label='已接收，等待处理…';sending.uncertain=false;
         topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';byId('new-task').checked=false;
         watchReply(receipt.run_id,epoch);
+        renderMessages();
         await loadConversation(epoch);
         await refreshList();
     }catch(error){
@@ -2563,15 +2631,16 @@ byId('composer').addEventListener('submit',async event=>{
                 if(!stillHere())return;
                 if(receipt){
                     bindLatency(timing,receipt,200);
+                    sending.receipt=receipt;bindLocalMessageNodes(sending.id,receipt);
                     sending.state='accepted';sending.label='已接收，等待处理…';sending.uncertain=false;
                     topicEl.value='';byId('source').value='';byId('materials').value='';byId('selected-materials').textContent='';byId('new-task').checked=false;
-                    watchReply(receipt.run_id,epoch);await loadConversation(epoch);return;
+                    watchReply(receipt.run_id,epoch);renderMessages();await loadConversation(epoch);return;
                 }
             }catch{}
             fail('尚未确认消息是否接收。重试时会先查询状态。');
         }else fail('发送未完成，请检查连接或附件后重试。');
     }finally{
-        if(epoch===viewEpoch){posting=false;syncComposer();renderedMessages='';renderMessages();}
+        if(epoch===viewEpoch){posting=false;syncComposer();renderMessages();}
     }
 });
 

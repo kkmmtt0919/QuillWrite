@@ -47,10 +47,15 @@ async function main(){
     await page.goto(origin);await page.locator('#topic').fill('什么叫倒叙');await page.locator('#topic').press('Control+Enter');
     await page.waitForFunction(()=>window.testStreams.length===1);
     await page.evaluate(()=>window.testStreams[0].send('delta','你好🙂'));
+    await page.waitForFunction(()=>!!window.quillLatency.records()[0].points_ms.body_paint_opportunity);
     let record=await page.evaluate(()=>window.quillLatency.records()[0]);
-    assert.ok('first_delta' in record.points_ms);assert.ok(!('body_dom' in record.points_ms));
-    unblock();await page.waitForFunction(()=>!!window.quillLatency.records()[0].points_ms.body_paint_opportunity);
-    conversation.messages[1]={id:'a1',role:'assistant',kind:'reply',content:'你好🙂',run_id:'1'};
+    assert.ok('first_delta' in record.points_ms);assert.ok('body_dom' in record.points_ms);
+    assert.equal(await page.locator('#messages .assistant-message .draft-body').last().textContent(),'你好🙂');
+    // Reconnection replays a prefix without duplicating or clearing the text.
+    await page.evaluate(()=>{const s=window.testStreams[0];s.onopen();s.send('delta','你');s.send('delta','好🙂');s.send('delta','！');});
+    await page.waitForFunction(()=>document.querySelector('#messages .assistant-message .draft-body')?.textContent==='你好🙂！');
+    unblock();
+    conversation.messages[1]={id:'a1',role:'assistant',kind:'reply',content:'你好🙂！',run_id:'1'};
     runs['1'].status='completed';
     await page.evaluate(()=>window.testStreams[0].send('end','done'));
     await page.waitForFunction(()=>window.quillLatency.records()[0]?.outcome==='completed');
