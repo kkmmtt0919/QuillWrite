@@ -21,6 +21,39 @@ func PrepareConversations(snapshot *RunSnapshot) bool {
 		snapshot.NextConversationID = 1
 		changed = true
 	}
+	// A reused run may have a previously approved outline or a failed draft.
+	// Restore that usable state before marking the interrupted reply as an error.
+	for id, run := range snapshot.Runs {
+		if run.Status != "running" {
+			continue
+		}
+		run.Status, run.Phase = "failed", "failed"
+		run.Result = "上次生成因服务重启而中断，请重新提交。"
+		if run.Intent == "create" && strings.TrimSpace(run.Outline) != "" {
+			run.Result = "正文生成因服务重启而中断，可以按已确认的提纲重试。"
+			c := snapshot.Conversations[run.ConversationID]
+			for i, m := range c.Messages {
+				if m.ID != run.ReplyMessageID || m.Kind != "pending" {
+					continue
+				}
+				for j := i - 1; j >= 0; j-- {
+					old := c.Messages[j]
+					if old.RunID != id || old.Role != "assistant" || old.Kind == "cancelled" {
+						continue
+					}
+					if old.Kind == "outline" && old.OutlineVersion == run.OutlineVersion {
+						run.Status, run.Phase, run.Result, run.ReplyMessageID = "awaiting_outline_approval", "done", "", old.ID
+					} else if old.Kind == "error" || old.Kind == "incomplete" {
+						run.ReplyMessageID = old.ID
+					}
+					break
+				}
+				break
+			}
+		}
+		snapshot.Runs[id] = run
+		changed = true
+	}
 	ids := make([]string, 0, len(snapshot.Runs))
 	for id := range snapshot.Runs {
 		ids = append(ids, id)

@@ -155,8 +155,23 @@ func (c *Client) searchSearXNG(ctx context.Context, query string, recent bool, l
 	return results, nil
 }
 
+// Progress contains displayable counts only. Candidates are deduplicated and
+// Read counts successfully fetched original pages.
+type Progress struct {
+	Stage      string `json:"stage"`
+	Candidates int    `json:"candidates"`
+	Read       int    `json:"read"`
+}
+
 // Research searches at most five queries and selects up to five read sources.
-func (c *Client) Research(ctx context.Context, question string, plan Plan) Session {
+func (c *Client) Research(ctx context.Context, question string, plan Plan, updates ...func(Progress)) Session {
+	report := func(stage string, candidates, read int) {
+		for _, update := range updates {
+			if update != nil {
+				update(Progress{Stage: stage, Candidates: candidates, Read: read})
+			}
+		}
+	}
 	if !plan.NeedSearch {
 		return Session{Status: "disabled"}
 	}
@@ -203,6 +218,7 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan) Sessi
 			score(&item, question, plan.Recent)
 			result.Sources = append(result.Sources, item)
 		}
+		report("searching", len(result.Sources), 0)
 	}
 	if len(result.Sources) == 0 {
 		if result.Message != "" {
@@ -215,6 +231,7 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan) Sessi
 	result.CandidateCount = len(result.Sources)
 	sort.SliceStable(result.Sources, func(i, j int) bool { return result.Sources[i].RankScore > result.Sources[j].RankScore })
 	readCount, attempts := 0, 0
+	report("reading", len(result.Sources), readCount)
 	for i := 0; i < len(result.Sources) && attempts < 8 && readCount < 5; i++ {
 		if result.Sources[i].RelevanceScore < 0.2 || ctx.Err() != nil {
 			continue
@@ -222,6 +239,7 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan) Sessi
 		attempts++
 		if result.Sources[i].ReadStatus == "read" {
 			readCount++
+			report("reading", len(result.Sources), readCount)
 			continue
 		}
 		var article articleText
@@ -254,7 +272,9 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan) Sessi
 		item.RecentConfirmed = isRecent(item.PublishedAt, plan.Recent)
 		item.RetrievedAt = time.Now().UTC().Format(time.RFC3339)
 		score(item, question, plan.Recent)
+		report("reading", len(result.Sources), readCount)
 	}
+	report("reading", len(result.Sources), readCount)
 	sort.SliceStable(result.Sources, func(i, j int) bool { return result.Sources[i].RankScore > result.Sources[j].RankScore })
 	used := 0
 	for i := range result.Sources {

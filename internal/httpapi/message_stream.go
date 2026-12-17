@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"writing-workbench/internal/webresearch"
 	"writing-workbench/internal/writing"
 )
 
@@ -21,9 +22,11 @@ type acceptedMessageKey struct{}
 type acceptedMessage struct {
 	UserID, ReplyID, RunID string
 	Stream                 *messageStream
+	Execution              *runExecution
 	Calls                  atomic.Int64
 	Started                time.Time
 	Latency                *runLatency
+	generated, base        *writing.Run
 	first                  sync.Once
 }
 
@@ -35,8 +38,7 @@ func (a *acceptedMessage) delta(text string) {
 		a.Latency.mark("body_queued")
 		a.first.Do(func() { logStage(a.RunID, "首段可见回复", time.Since(a.Started), a.Calls.Load()) })
 	}
-	a.Stream.stage("generating")
-	a.Stream.append(text)
+	a.Stream.appendText(text)
 }
 func logStage(id, stage string, elapsed time.Duration, calls int64) {
 	log.Printf("任务 %s | %s | 耗时=%s | 模型调用=%d", id, stage, elapsed.Round(time.Millisecond), calls)
@@ -44,10 +46,24 @@ func logStage(id, stage string, elapsed time.Duration, calls int64) {
 
 type messageStream struct {
 	mu          sync.Mutex
-	phase, text string
+	phase       string
+	text        strings.Builder
 	ended       bool
 	changed     chan struct{}
 	latency     *runLatency
+	progress    webresearch.Progress
+	progressSeq int
+}
+
+func (s *messageStream) reportProgress(p webresearch.Progress) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended || (s.progressSeq > 0 && s.progress == p) {
+		return
+	}
+	s.progress = p
+	s.progressSeq++
+	s.signal()
 }
 
 func newMessageStream() *messageStream {
@@ -57,19 +73,20 @@ func (s *messageStream) signal() { close(s.changed); s.changed = make(chan struc
 func (s *messageStream) stage(phase string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended {
+	if s.ended || s.phase == phase {
 		return
 	}
 	s.phase = phase
 	s.signal()
 }
-func (s *messageStream) append(text string) {
+func (s *messageStream) appendText(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
 		return
 	}
-	s.text += text
+	s.phase = "generating"
+	s.text.WriteString(text)
 	s.signal()
 }
 func (s *messageStream) end(failed bool) {
@@ -115,18 +132,28 @@ func (s *messageStream) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	}
-	phase, offset := "", 0
+	phase, offset, progressSeq := "", 0, 0
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
 		s.mu.Lock()
-		p, text, ended, changed := s.phase, s.text, s.ended, s.changed
+		p, text, ended, changed := s.phase, s.text.String(), s.ended, s.changed
+		progress, seq := s.progress, s.progressSeq
 		s.mu.Unlock()
 		if p != phase {
 			if !send("stage", p) {
 				return
 			}
 			phase = p
+		}
+		if seq > progressSeq {
+			if !send("progress", struct {
+				webresearch.Progress
+				Seq int `json:"seq"`
+			}{progress, seq}) {
+				return
+			}
+			progressSeq = seq
 		}
 		if len(text) > offset {
 			if !send("delta", text[offset:]) {
@@ -152,6 +179,7 @@ func (s *messageStream) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 var clientIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,80}$`)
+var messageIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func requestHash(input writing.CreateRunInput) string {
 	input.ClientMessageID = ""
@@ -177,7 +205,7 @@ func (w *discardResponse) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 func acceptedContext(ctx context.Context, a *acceptedMessage) context.Context {
-	return context.WithValue(context.WithoutCancel(ctx), acceptedMessageKey{}, a)
+	return context.WithValue(ctx, acceptedMessageKey{}, a)
 }
 func acceptedResponse(c writing.Conversation, m writing.Message, run writing.Run) map[string]string {
 	return map[string]string{"conversation_id": c.ID, "message_id": m.ID, "client_message_id": m.ClientID, "reply_message_id": run.ReplyMessageID, "run_id": run.ID, "status": run.Status}

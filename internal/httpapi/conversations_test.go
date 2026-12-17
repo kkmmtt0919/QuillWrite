@@ -20,6 +20,7 @@ func TestConversationLifecycle(t *testing.T) {
 	requests := make(chan string, 100)
 	http.DefaultTransport = voiceTestTransport(func(r *http.Request) (*http.Response, error) {
 		var request struct {
+			Stream   bool `json:"stream"`
 			Messages []struct {
 				Content string `json:"content"`
 			} `json:"messages"`
@@ -44,6 +45,10 @@ func TestConversationLifecycle(t *testing.T) {
 		}
 		if strings.Contains(system, "只输出正文") {
 			content = "已确认提纲的正文"
+		}
+		if request.Stream {
+			chunk, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]string{"content": content}}}})
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: " + string(chunk) + "\n\ndata: [DONE]\n\n"))}, nil
 		}
 		payload, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(payload)))}, nil

@@ -19,6 +19,7 @@ type Run struct {
 	ConversationID   string                `json:"conversation_id,omitempty"`
 	ReplyMessageID   string                `json:"reply_message_id,omitempty"`
 	RequestHash      string                `json:"request_hash,omitempty"`
+	RetryInput       *CreateRunInput       `json:"retry_input,omitempty"`
 	Phase            string                `json:"phase,omitempty"`
 	Status           string                `json:"status"`
 	Result           string                `json:"result"`

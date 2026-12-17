@@ -40,10 +40,12 @@ func TestChatUsesCurrentMaterialText(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 					return nil, err
 				}
-				if !payload.Stream {
+				if strings.Contains(payload.Messages[0].Content, "依据本轮提供的原文和编号附件回答问题") {
 					answers <- payload.Messages[len(payload.Messages)-1].Content
-					b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": "第 7 天"}}}})
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b)), Header: make(http.Header)}, nil
+					var out bytes.Buffer
+					streamChunk(&out, "第 7 天")
+					fmt.Fprint(&out, "data: [DONE]\n\n")
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(&out), Header: make(http.Header)}, nil
 				}
 				var data struct {
 					Source    string `json:"source"`

@@ -42,9 +42,14 @@ func TestDeepSeekResearchFetchAndFailure(t *testing.T) {
 	client.DeepSeekAPIKey = "test-key"
 	client.deepSeekBaseURL = server.URL
 	plan := Plan{NeedSearch: true, Recent: true, Queries: []string{"电影新闻"}}
-	result := client.Research(context.Background(), "电影新闻", plan)
+	var progress []Progress
+	result := client.Research(context.Background(), "电影新闻", plan, func(p Progress) { progress = append(progress, p) })
 	if result.Status != "complete" || len(result.Sources) == 0 || result.Sources[0].ID == "" || result.Sources[0].RecentConfirmed || fetches == 0 {
 		t.Fatalf("unexpected research result: %+v", result)
+	}
+	if len(progress) < 3 || progress[0].Stage != "searching" || progress[0].Candidates != 1 || progress[0].Read != 0 ||
+		progress[len(progress)-1] != (Progress{Stage: "reading", Candidates: 1, Read: 1}) {
+		t.Fatalf("incorrect progress: %+v", progress)
 	}
 	fail = true
 	result = client.Research(context.Background(), "电影新闻", plan)

@@ -7,6 +7,33 @@ import (
 	"writing-workbench/internal/writing"
 )
 
+func TestRestartRestoresOutlineWithoutPromotingPartial(t *testing.T) {
+	for _, previousKind := range []string{"outline", "error"} {
+		t.Run(previousKind, func(t *testing.T) {
+			run := writing.Run{ID: "1", TaskID: "1", OwnerID: "alice", ConversationID: "c1", Intent: "create", Status: "running", Outline: "提纲", OutlineVersion: 2, ReplyMessageID: "c1-m3"}
+			c := writing.Conversation{ID: "c1", OwnerID: "alice", ActiveRunID: "1", Messages: []writing.Message{
+				{ID: "c1-m1", Role: "assistant", Kind: previousKind, RunID: "1", Content: "提纲", OutlineVersion: 2},
+				{ID: "c1-m2", Role: "user", Kind: "action", RunID: "1"},
+				{ID: "c1-m3", Role: "assistant", Kind: "pending", RunID: "1"},
+			}}
+			s := RunSnapshot{Runs: map[string]writing.Run{"1": run}, Conversations: map[string]writing.Conversation{"c1": c}, NextConversationID: 2}
+			if !PrepareConversations(&s) {
+				t.Fatal("interruption not recovered")
+			}
+			want := "awaiting_outline_approval"
+			if previousKind == "error" {
+				want = "failed"
+			}
+			if s.Runs["1"].Status != want || s.Runs["1"].ReplyMessageID != "c1-m1" || s.Runs["1"].OutlineVersion != 2 || s.Conversations["c1"].Messages[2].Kind != "error" {
+				t.Fatalf("bad recovery: %+v %+v", s.Runs["1"], s.Conversations["c1"])
+			}
+			if PrepareConversations(&s) {
+				t.Fatal("recovery not idempotent")
+			}
+		})
+	}
+}
+
 func TestPrepareConversations(t *testing.T) {
 	snapshot := RunSnapshot{Runs: map[string]writing.Run{"5": {ID: "5", Intent: "rewrite", Topic: "旧的写作要求", Source: "原文", Status: "completed", Result: "旧稿件"}}, NextID: 6}
 	if !PrepareConversations(&snapshot) {

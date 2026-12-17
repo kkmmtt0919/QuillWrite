@@ -42,7 +42,7 @@ func (m Moonshot) callWithEffort(system, input, effort string) (string, error) {
 		return "", err
 	}
 	call := m.countCall()
-	return sendMoonshotWithClient(messages, effort, m.httpClient(), func(event string, size int) {
+	return sendMoonshotWithContext(m.requestContext(), messages, effort, m.httpClient(), func(event string, size int) {
 		m.observe(event, call, size)
 	})
 }
@@ -126,5 +126,5 @@ new_task 的effective_request是结合用户明确指代补全的新任务要求
 }
 
 func (m Moonshot) ReviseDraft(requirements, feedback, genre string, words int) (string, error) {
-	return m.callWithEffort("根据当前稿件全文和有效要求完成本轮修改，保留未要求改变的内容。只输出完整新版正文。"+writingInstructions(genre, words), "当前有效要求：\n"+requirements+"\n\n本轮修改意见：\n"+feedback, "low")
+	return m.callTextWithEffort("revision", "根据当前稿件全文和有效要求完成本轮修改，保留未要求改变的内容。只输出完整新版正文。"+writingInstructions(genre, words), "当前有效要求：\n"+requirements+"\n\n本轮修改意见：\n"+feedback, "low")
 }

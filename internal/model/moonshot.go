@@ -2,6 +2,7 @@ package model
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,6 +48,10 @@ func sendMoonshot(messages []ChatMessage, effort string) (string, error) {
 }
 
 func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.Client, traces ...func(string, int)) (string, error) {
+	return sendMoonshotWithContext(context.Background(), messages, effort, client, traces...)
+}
+
+func sendMoonshotWithContext(ctx context.Context, messages []ChatMessage, effort string, client *http.Client, traces ...func(string, int)) (string, error) {
 	trace := func(event string, size int) {
 		if len(traces) > 0 && traces[0] != nil {
 			traces[0](event, size)
@@ -66,7 +71,7 @@ func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.
 		return "", err
 	}
 
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(ctx,
 		http.MethodPost,
 		"https://api.moonshot.cn/v1/chat/completions",
 		bytes.NewReader(payload),
@@ -116,11 +121,26 @@ func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.
 }
 
 type Moonshot struct {
-	context  PromptContext
-	memories []memory.Entry
-	client   *http.Client
-	calls    *atomic.Int64
-	trace    func(event string, call int64, size int)
+	context   PromptContext
+	memories  []memory.Entry
+	client    *http.Client
+	calls     *atomic.Int64
+	trace     func(event string, call int64, size int)
+	ctx       context.Context
+	textDelta func(string)
+}
+
+// WithExecution scopes cancellation to this request. Only explicitly selected
+// plain-text methods use delta; structured model responses remain private.
+func (m Moonshot) WithExecution(ctx context.Context, delta func(string)) Moonshot {
+	m.ctx, m.textDelta = ctx, delta
+	return m
+}
+func (m Moonshot) requestContext() context.Context {
+	if m.ctx != nil {
+		return m.ctx
+	}
+	return context.Background()
 }
 
 func (m Moonshot) WithHTTPClient(client *http.Client) Moonshot  { m.client = client; return m }
@@ -147,7 +167,7 @@ func (m Moonshot) observe(event string, call int64, size int) {
 }
 
 func (m Moonshot) Chat(input string) (string, error) {
-	return m.call("你是 QuillWrite 写作助手，负责普通问答、写作思路讨论和日常交流。直接回答当前问题。"+
+	return m.callText("chat", "你是 QuillWrite 写作助手，负责普通问答、写作思路讨论和日常交流。直接回答当前问题。"+
 		"只依据本次实际提供的上下文回答，缺少依赖的文章或资料时简短询问。"+
 		"不声称已联网或读过未提供的资料，不擅自生成用户没有要求的完整稿件。", input)
 }
@@ -157,7 +177,7 @@ func (m Moonshot) Rewrite(topic, source, referenceText string) (string, error) {
 	if referenceText != "" {
 		message += "\n\n补充参考资料（用于补充原文，不是另一份底稿）：\n" + referenceText
 	}
-	return m.call("按要求改写原文，保留原意，只输出改写后的文字。", message)
+	return m.callText("rewrite", "按要求改写原文，保留原意，只输出改写后的文字。", message)
 }
 
 func writingInstructions(genre string, words int) string {
@@ -179,7 +199,7 @@ func (m Moonshot) GenerateOutline(topic, genre string, words int) (string, error
 		"提纲控制在约200字。用一行概括标题、读者和目标，再列3到4个编号章节。" +
 		"每节用一到两条短句写问题、关键要点或拟采用的例子。" +
 		"使用简短条目，不展开成文章段落，不编造资料。只输出提纲。"
-	return m.callWithEffort(prompt, topic, "low")
+	return m.callTextWithEffort("outline", prompt, topic, "low")
 }
 
 type OutlineRevision struct {
@@ -218,7 +238,7 @@ func (m Moonshot) DraftFromOutline(topic, outline, genre string, words int) (str
 		prompt += "依据已确认提纲写作，落实关键观点和示例，保留原始要求中与提纲一致的约束。"
 		message = fmt.Sprintf("原写作要求：\n%s\n\n已确认提纲：\n%s", topic, outline)
 	}
-	return m.callWithEffort(prompt, message, "low")
+	return m.callTextWithEffort("draft", prompt, message, "low")
 }
 
 type IntentDecision struct {
@@ -357,5 +377,5 @@ func (m Moonshot) Synthesize(topic, numberedMaterials string) (string, error) {
 		"材料按自然段或长文片段编号。每条事实或数字后紧跟支持它的片段编号，例如 [1.2] 或 [2.3]。" +
 		"只使用输入里提供的完整编号，每个编号单独用方括号，不要杜撰引用。"
 	message := fmt.Sprintf("写作要求：%s\n\n参考材料：\n%s", topic, numberedMaterials)
-	return m.call(prompt, message)
+	return m.callText("synthesis", prompt, message)
 }

@@ -69,19 +69,6 @@ func main() {
 		runs = snapshot.Runs
 		nextID = snapshot.NextID
 		log.Printf("已加载 %d 条任务，下一个任务 ID：%d", len(runs), nextID)
-		for id, run := range runs {
-			if run.Status != "running" {
-				continue
-			}
-			run.Status = "failed"
-			run.Result = "上次生成因服务重启而中断，请重新提交。"
-			if run.Intent == "create" && strings.TrimSpace(run.Outline) != "" {
-				run.Result = "正文生成因服务重启而中断，可以按已确认的提纲重试。"
-			}
-			runs[id] = run
-			changed = true
-		}
-
 		if store.PrepareConversations(&snapshot) {
 			changed = true
 		}

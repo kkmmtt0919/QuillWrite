@@ -57,7 +57,7 @@ func TestAsyncConversationPreservesDraftAndSearchesBeforeAnswer(t *testing.T) {
 			sawSource.Store(true)
 		}
 		var out bytes.Buffer
-		if input.Stream {
+		if input.Stream && strings.Contains(input.Messages[0].Content, "理解本轮消息并决定操作") {
 			switch {
 			case strings.Contains(request, "最近事件有什么新进展"):
 				streamChunk(&out, `{"action":"chat","intent":"chat","need_search":true,"recent":true,"queries":["最近事件有什么新进展"]}`+"\n")
@@ -67,6 +67,13 @@ func TestAsyncConversationPreservesDraftAndSearchesBeforeAnswer(t *testing.T) {
 				streamChunk(&out, `{"action":"chat","intent":"chat","need_search":false}`+"\n")
 				streamChunk(&out, "第二段可以更具体。")
 			}
+			fmt.Fprint(&out, "data: [DONE]\n\n")
+		} else if input.Stream {
+			answer := "修改后的正文"
+			if strings.Contains(all, "[W1]") {
+				answer = "事件已有进展 [W1]"
+			}
+			streamChunk(&out, answer)
 			fmt.Fprint(&out, "data: [DONE]\n\n")
 		} else {
 			answer := "修改后的正文"
