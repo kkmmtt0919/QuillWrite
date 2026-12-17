@@ -41,8 +41,10 @@ func (m Moonshot) callWithEffort(system, input, effort string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	m.countCall()
-	return sendMoonshotWithClient(messages, effort, m.httpClient())
+	call := m.countCall()
+	return sendMoonshotWithClient(messages, effort, m.httpClient(), func(event string, size int) {
+		m.observe(event, call, size)
+	})
 }
 
 func (m Moonshot) messages(system, input string) ([]ChatMessage, error) {

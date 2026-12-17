@@ -106,22 +106,33 @@ action=chat 用于闲聊或讨论，包括依赖当前稿件的提问；intent=c
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
-	m.countCall()
+	call := m.countCall()
+	m.observe("model_request", call, len(payload))
+	defer m.observe("model_end", call, 0)
 	res, err := m.httpClient().Do(req)
 	if err != nil {
 		return Understanding{}, fmt.Errorf("消息理解请求失败: %w", err)
 	}
 	defer res.Body.Close()
+	m.observe("model_headers", call, res.StatusCode)
 	if res.StatusCode != http.StatusOK {
 		return Understanding{}, fmt.Errorf("消息理解返回 HTTP %d", res.StatusCode)
 	}
-	return readUnderstanding(res.Body, hasOutline, hasDraft, webEnabled, len(names), delta)
+	return readUnderstanding(res.Body, hasOutline, hasDraft, webEnabled, len(names), delta, func(event string, size int) {
+		m.observe(event, call, size)
+	})
 }
 
-func readUnderstanding(body io.Reader, hasOutline, hasDraft, webEnabled bool, materials int, delta func(string)) (Understanding, error) {
+func readUnderstanding(body io.Reader, hasOutline, hasDraft, webEnabled bool, materials int, delta func(string), traces ...func(string, int)) (Understanding, error) {
 	var u Understanding
 	var header, reply strings.Builder
 	parsed, done := false, false
+	firstContent, firstBody := false, false
+	trace := func(event string, size int) {
+		if len(traces) > 0 && traces[0] != nil {
+			traces[0](event, size)
+		}
+	}
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), 2<<20)
 	for scanner.Scan() {
@@ -148,6 +159,10 @@ func readUnderstanding(body io.Reader, hasOutline, hasDraft, webEnabled bool, ma
 			continue
 		}
 		part := chunk.Choices[0].Delta.Content
+		if !firstContent && strings.TrimSpace(part) != "" {
+			firstContent = true
+			trace("model_first_content", len(part))
+		}
 		if !parsed {
 			before, after, found := strings.Cut(part, "\n")
 			header.WriteString(before)
@@ -163,10 +178,15 @@ func readUnderstanding(body io.Reader, hasOutline, hasDraft, webEnabled bool, ma
 			if err := u.validate(hasOutline, hasDraft, webEnabled, materials); err != nil {
 				return u, err
 			}
+			trace("header_validated", header.Len())
 			parsed = true
 			part = after
 		}
 		if u.Action == "chat" && !u.NeedSearch {
+			if !firstBody && strings.TrimSpace(part) != "" {
+				firstBody = true
+				trace("model_first_body", len(part))
+			}
 			reply.WriteString(part)
 			if part != "" && delta != nil {
 				delta(part)

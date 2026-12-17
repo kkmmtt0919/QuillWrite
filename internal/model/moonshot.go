@@ -46,7 +46,12 @@ func sendMoonshot(messages []ChatMessage, effort string) (string, error) {
 	return sendMoonshotWithClient(messages, effort, moonshotClient)
 }
 
-func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.Client) (string, error) {
+func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.Client, traces ...func(string, int)) (string, error) {
+	trace := func(event string, size int) {
+		if len(traces) > 0 && traces[0] != nil {
+			traces[0](event, size)
+		}
+	}
 	body := map[string]any{"model": "kimi-k3.1-pro", "messages": messages}
 	if effort != "" {
 		body["reasoning_effort"] = effort
@@ -73,11 +78,14 @@ func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 
+	trace("model_request_full", len(payload))
+	defer trace("model_end", 0)
 	res, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("请求 Moonshot: %w", err)
 	}
 	defer res.Body.Close()
+	trace("model_headers", res.StatusCode)
 
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("Moonshot 返回 HTTP %d", res.StatusCode)
@@ -97,6 +105,9 @@ func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.
 		return "", errors.New("Moonshot 未返回改写结果")
 	}
 	result := strings.TrimSpace(reply.Choices[0].Message.Content)
+	if result != "" {
+		trace("model_first_content", len(result))
+	}
 	if result == "" {
 		return "", errors.New("Moonshot 返回了空稿件")
 	}
@@ -109,6 +120,7 @@ type Moonshot struct {
 	memories []memory.Entry
 	client   *http.Client
 	calls    *atomic.Int64
+	trace    func(event string, call int64, size int)
 }
 
 func (m Moonshot) WithHTTPClient(client *http.Client) Moonshot  { m.client = client; return m }
@@ -119,9 +131,18 @@ func (m Moonshot) httpClient() *http.Client {
 	}
 	return moonshotClient
 }
-func (m Moonshot) countCall() {
+
+// WithTrace observes timing milestones and sizes only. It never receives prompt or response text.
+func (m Moonshot) WithTrace(trace func(string, int64, int)) Moonshot { m.trace = trace; return m }
+func (m Moonshot) countCall() int64 {
 	if m.calls != nil {
-		m.calls.Add(1)
+		return m.calls.Add(1)
+	}
+	return 0
+}
+func (m Moonshot) observe(event string, call int64, size int) {
+	if m.trace != nil {
+		m.trace(event, call, size)
 	}
 }
 

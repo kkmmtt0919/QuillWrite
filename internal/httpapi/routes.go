@@ -378,7 +378,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		accepted, _ := r.Context().Value(acceptedMessageKey{}).(*acceptedMessage)
 		localModel := moonshot
 		if accepted != nil {
-			localModel = localModel.WithCallCounter(&accepted.Calls)
+			localModel = localModel.WithCallCounter(&accepted.Calls).WithTrace(accepted.Latency.modelEvent)
 		}
 		var input writing.CreateRunInput
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -407,6 +407,8 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				active, hasActive = writing.ActiveRun(before, runs)
 			}
 			mu.Unlock()
+			accepted.Latency.context(hasActive && active.Status == "completed" && active.Result != "")
+			accepted.Latency.mark("context_ready")
 		} else if input.ConversationID != "" {
 			mu.Lock()
 			before, ok := conversations[input.ConversationID]
@@ -553,6 +555,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					return
 				}
 			}
+			accepted.Latency.web(webAllowed)
 			// Explicit new writing with no active task, attachments or web
 			// access can use the existing deterministic intent rule.
 			if !webAllowed && !hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
@@ -601,6 +604,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		var followup model.TurnDecision
 		if unified != nil {
+			if accepted != nil && unified.NeedSearch {
+				accepted.Latency.requestedSearch()
+			}
 			followup = model.TurnDecision{Action: unified.Action, EffectiveRequest: unified.EffectiveRequest}
 			if followup.Action == "new_task" {
 				promptContext = model.PromptContext{}
@@ -820,6 +826,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		finishReply(run.ConversationID, replyID, run)
 		if replyID != "" {
+			if accepted != nil {
+				accepted.Latency.mark("run_save_begin")
+			}
 			if err := save(runs, nextID); err != nil {
 				if accepted != nil {
 					runs[id] = previousRun
@@ -839,6 +848,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				mu.Unlock()
 				reject("任务保存失败，请重试。", 500)
 				return
+			}
+			if accepted != nil {
+				accepted.Latency.mark("run_save_end")
 			}
 		}
 		mu.Unlock()
@@ -874,6 +886,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 						}
 					} else if plan.NeedSearch {
 						if accepted != nil {
+							accepted.Latency.mark("search_begin")
+						}
+						if accepted != nil {
 							accepted.Stream.stage("searching")
 						}
 						// Publish actual search progress before waiting for network I/O.
@@ -888,6 +903,10 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 						searchCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 						started := time.Now()
 						result := options.webClient.Research(searchCtx, planRequest, plan)
+						if accepted != nil {
+							accepted.Latency.search(result.SearchCount)
+							accepted.Latency.mark("search_end")
+						}
 						if accepted != nil {
 							logStage(task.ID, "联网检索", time.Since(started), accepted.Calls.Load())
 						}
@@ -942,8 +961,14 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			mu.Lock()
 			runs[task.ID] = generated
 			finishReply(task.ConversationID, task.ReplyMessageID, generated)
+			if accepted != nil {
+				accepted.Latency.mark("work_save_begin")
+			}
 			if err := save(runs, nextID); err != nil {
 				log.Printf("保存任务失败: %v", err)
+			}
+			if accepted != nil {
+				accepted.Latency.mark("work_save_end")
 			}
 			mu.Unlock()
 		}
@@ -991,8 +1016,15 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, err.Error(), 422)
 			return
 		}
+		inputBytes := len(input.Topic) + len(input.Source)
+		for _, material := range input.Materials {
+			inputBytes += len(material.Text)
+		}
+		// The run ID is assigned while holding mu below.
 		hash := requestHash(input)
+		lockStarted := time.Now()
 		mu.Lock()
+		lockWait := time.Since(lockStarted)
 		before, ok := conversations[input.ConversationID]
 		if !ok || before.OwnerID != owner {
 			mu.Unlock()
@@ -1021,6 +1053,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 		id := strconv.Itoa(nextID)
+		latency := newRunLatency(started, input.ClientMessageID, id, inputBytes, len(input.Materials))
+		latency.points["accept_lock_wait"] = lockWait.Microseconds()
+		latency.mark("accept_lock_acquired")
 		nextID++
 		userID := appendMessage(input.ConversationID, "user", input.Topic, "", id, 0)
 		replyID := appendMessage(input.ConversationID, "assistant", "正在接收消息…", "pending", id, 0)
@@ -1043,6 +1078,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		run := writing.Run{ID: id, TaskID: id, OwnerID: owner, ConversationID: c.ID, ReplyMessageID: replyID,
 			Topic: input.Topic, Status: "running", Phase: "accepted", RequestHash: hash, Materials: input.Materials, Source: input.Source}
 		runs[id] = run
+		latency.mark("accept_save_begin")
 		if err := save(runs, nextID); err != nil {
 			delete(runs, id)
 			nextID--
@@ -1051,12 +1087,14 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "消息保存失败，请重试。", 500)
 			return
 		}
+		latency.mark("accept_save_end")
 		stream := newMessageStream()
+		stream.latency = latency
 		streams[id] = stream
 		response := acceptedResponse(c, user, run)
 		mu.Unlock()
 		logStage(id, "接收至保存", time.Since(started), 0)
-		a := &acceptedMessage{UserID: userID, ReplyID: replyID, RunID: id, Stream: stream, Started: started}
+		a := &acceptedMessage{UserID: userID, ReplyID: replyID, RunID: id, Stream: stream, Started: started, Latency: latency}
 		worker := r.Clone(acceptedContext(r.Context(), a))
 		worker.Body = io.NopCloser(bytes.NewReader(body))
 		go func() {
@@ -1097,6 +1135,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				}
 				runs[id] = result
 			}
+			latency.mark("final_save_begin")
 			if err := save(runs, nextID); err != nil {
 				failed = true
 				result.Status = "failed"
@@ -1111,11 +1150,18 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				}
 				log.Printf("任务 %s | 保存最终状态失败", id)
 			}
+			latency.mark("final_save_end")
+			category := result.Intent
+			if failed {
+				category = "failed"
+			}
 			delete(streams, id)
 			mu.Unlock()
 			stream.end(failed)
+			latency.finish(category, a.Calls.Load())
 			logStage(id, "完整回复完成", time.Since(started), a.Calls.Load())
 		}()
+		latency.mark("response_202")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		json.NewEncoder(w).Encode(response)

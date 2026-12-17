@@ -23,6 +23,7 @@ type acceptedMessage struct {
 	Stream                 *messageStream
 	Calls                  atomic.Int64
 	Started                time.Time
+	Latency                *runLatency
 	first                  sync.Once
 }
 
@@ -31,6 +32,7 @@ func (a *acceptedMessage) delta(text string) {
 		return
 	}
 	if strings.TrimSpace(text) != "" {
+		a.Latency.mark("body_queued")
 		a.first.Do(func() { logStage(a.RunID, "首段可见回复", time.Since(a.Started), a.Calls.Load()) })
 	}
 	a.Stream.stage("generating")
@@ -45,6 +47,7 @@ type messageStream struct {
 	phase, text string
 	ended       bool
 	changed     chan struct{}
+	latency     *runLatency
 }
 
 func newMessageStream() *messageStream {
@@ -88,6 +91,12 @@ func (s *messageStream) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
+	var connection int64
+	if s.latency != nil {
+		connection = s.latency.connections.Add(1)
+		s.latency.streamEvent(connection, "open")
+	}
+	firstBody := false
 	send := func(event string, v any) bool {
 		data, err := json.Marshal(v)
 		if err != nil {
@@ -97,6 +106,13 @@ func (s *messageStream) serve(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		flusher.Flush()
+		if event == "delta" && !firstBody {
+			if part, ok := v.(string); ok && strings.TrimSpace(part) != "" {
+				firstBody = true
+				s.latency.mark("first_body_flush")
+				s.latency.streamEvent(connection, "first_body_flush")
+			}
+		}
 		return true
 	}
 	phase, offset := "", 0
