@@ -22,24 +22,25 @@ import (
 // The search provider supplies candidates; only a successfully read article can
 // become a writing source. Scores are ordering hints, never fact verification.
 type Source struct {
-	ID               string  `json:"id,omitempty"`
-	Title            string  `json:"title"`
-	Provider         string  `json:"provider,omitempty"`
-	Query            string  `json:"query,omitempty"`
-	URL              string  `json:"url"`
-	Domain           string  `json:"domain"`
-	Snippet          string  `json:"snippet,omitempty"`
-	Summary          string  `json:"summary,omitempty"`
-	RecentConfirmed  bool    `json:"recent_confirmed"`
-	Excerpt          string  `json:"excerpt,omitempty"`
-	PublishedAt      string  `json:"published_at,omitempty"`
-	RetrievedAt      string  `json:"retrieved_at,omitempty"`
-	ReadStatus       string  `json:"read_status"` // unread | read | unavailable
-	RelevanceScore   float64 `json:"relevance_score"`
-	FreshnessScore   float64 `json:"freshness_score"`
-	CredibilityScore float64 `json:"credibility_score"`
-	RankScore        float64 `json:"rank_score"`
-	Used             bool    `json:"used"`
+	ID              string   `json:"id,omitempty"`
+	Title           string   `json:"title"`
+	Provider        string   `json:"provider,omitempty"`
+	Query           string   `json:"query,omitempty"`
+	URL             string   `json:"url"`
+	Domain          string   `json:"domain"`
+	Snippet         string   `json:"snippet,omitempty"`
+	Summary         string   `json:"summary,omitempty"`
+	RecentConfirmed bool     `json:"recent_confirmed"`
+	Excerpt         string   `json:"excerpt,omitempty"`
+	PublishedAt     string   `json:"published_at,omitempty"`
+	RetrievedAt     string   `json:"retrieved_at,omitempty"`
+	ReadStatus      string   `json:"read_status"` // unread | read | unavailable
+	RelevanceScore  float64  `json:"relevance_score"`
+	FreshnessScore  float64  `json:"freshness_score"`
+	RerankScore     *float64 `json:"rerank_score,omitempty"`
+	Authority       *int     `json:"authority,omitempty"`
+	RankScore       float64  `json:"rank_score"`
+	Used            bool     `json:"used"`
 }
 
 type Session struct {
@@ -57,14 +58,6 @@ type Plan struct {
 	Recent     bool     `json:"recent"`
 	Queries    []string `json:"queries"`
 }
-
-type CredibilityLookup interface {
-	Credibility(domain string) (float64, error)
-}
-
-type LookupFunc func(domain string) (float64, error)
-
-func (f LookupFunc) Credibility(domain string) (float64, error) { return f(domain) }
 
 func Clone(session *Session) *Session {
 	if session == nil {
@@ -162,9 +155,8 @@ func (c *Client) searchSearXNG(ctx context.Context, query string, recent bool, l
 	return results, nil
 }
 
-// Research permits at most three independent queries and reads at most five
-// candidate pages. A later request is a new budgeted turn.
-func (c *Client) Research(ctx context.Context, question string, plan Plan, lookup CredibilityLookup) Session {
+// Research searches at most five queries and selects up to five read sources.
+func (c *Client) Research(ctx context.Context, question string, plan Plan) Session {
 	if !plan.NeedSearch {
 		return Session{Status: "disabled"}
 	}
@@ -208,7 +200,6 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 			seen[key] = true
 			item.Query = query
 			item.RecentConfirmed = isRecent(item.PublishedAt, plan.Recent)
-			item.CredibilityScore = credibility(lookup, item.Domain)
 			score(&item, question, plan.Recent)
 			result.Sources = append(result.Sources, item)
 		}
@@ -251,7 +242,6 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 			item.URL = article.URL
 			if parsed, err := url.Parse(article.URL); err == nil {
 				item.Domain = strings.ToLower(parsed.Hostname())
-				item.CredibilityScore = credibility(lookup, item.Domain)
 			}
 		}
 		if article.Title != "" {
@@ -269,7 +259,7 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, looku
 	used := 0
 	for i := range result.Sources {
 		item := &result.Sources[i]
-		if item.ReadStatus != "read" || item.RelevanceScore < 0.2 || used >= 5 {
+		if item.ReadStatus != "read" || len([]rune(strings.TrimSpace(item.Excerpt))) < 120 || item.RelevanceScore < 0.2 || used >= 5 {
 			continue
 		}
 		used++
@@ -312,37 +302,40 @@ func uniqueQueries(input []string, fallback string) []string {
 	return result
 }
 
-func credibility(lookup CredibilityLookup, domain string) float64 {
-	if lookup == nil {
-		return 0.5
-	}
-	score, err := lookup.Credibility(domain)
-	if err != nil || math.IsNaN(score) || score < 0 || score > 1 {
-		return 0.5
-	}
-	return score
-}
-
 func score(item *Source, question string, recent bool) {
-	item.RelevanceScore = relevance(item.Query, item.Title, item.Snippet+" "+item.Excerpt)
-	if item.Query == "" {
-		item.RelevanceScore = relevance(question, item.Title, item.Snippet+" "+item.Excerpt)
+	body := item.Snippet + " " + item.Excerpt
+	local := relevance(question, item.Title, body)
+	if item.Query != "" {
+		local = 0.6*local + 0.4*relevance(item.Query, item.Title, body)
 	}
-	item.FreshnessScore = 0.5
+	item.RelevanceScore = local
+	item.FreshnessScore = 0
 	if item.PublishedAt != "" {
 		if when, err := time.Parse(time.RFC3339, item.PublishedAt); err == nil {
 			age := time.Since(when)
-			if age < 0 {
-				item.FreshnessScore = 0.1
-			} else {
+			if age >= 0 {
 				item.FreshnessScore = math.Exp(-age.Hours() / (24 * 30))
 			}
 		}
 	}
-	if recent {
-		item.RankScore = 0.65*item.RelevanceScore + 0.25*item.FreshnessScore + 0.1*item.CredibilityScore
+	// DeepSeek relevance is the primary signal when provided. Authority is a
+	// small ordering hint about the source, never a factual verification score.
+	if item.RerankScore != nil && *item.RerankScore >= 0 && *item.RerankScore <= 3 {
+		provider := *item.RerankScore / 3
+		item.RelevanceScore = 0.7*provider + 0.3*local
+		authority := 0.0
+		if item.Authority != nil && *item.Authority >= 0 && *item.Authority <= 4 {
+			authority = float64(*item.Authority) / 4
+		}
+		if recent {
+			item.RankScore = 0.55*provider + 0.20*local + 0.20*item.FreshnessScore + 0.05*authority
+		} else {
+			item.RankScore = 0.65*provider + 0.25*local + 0.05*item.FreshnessScore + 0.05*authority
+		}
+	} else if recent {
+		item.RankScore = 0.7*local + 0.3*item.FreshnessScore
 	} else {
-		item.RankScore = 0.9*item.RelevanceScore + 0.1*item.CredibilityScore
+		item.RankScore = 0.9*local + 0.1*item.FreshnessScore
 	}
 }
 
@@ -407,6 +400,10 @@ func publicURL(raw string) (*url.URL, error) {
 
 var webCitation = regexp.MustCompile(`\[W([0-9]+)\]`)
 
+func citable(item Source) bool {
+	return item.ID != "" && item.ReadStatus == "read" && len([]rune(strings.TrimSpace(item.Excerpt))) >= 120
+}
+
 // Merge preserves the identifiers already present in a draft so a follow-up
 // cannot silently make an old [W1] refer to a different article.
 func Merge(previous, additional *Session) *Session {
@@ -456,13 +453,16 @@ func ApplyCitations(session *Session, reply string) []string {
 	if session == nil {
 		return nil
 	}
+	for i := range session.Sources {
+		session.Sources[i].Used = false
+	}
 	var warnings []string
 	seen := map[string]bool{}
 	for _, marker := range webCitation.FindAllStringSubmatch(reply, -1) {
 		id := "W" + marker[1]
 		found := false
 		for i := range session.Sources {
-			if session.Sources[i].ID == id && session.Sources[i].ReadStatus == "read" {
+			if session.Sources[i].ID == id && citable(session.Sources[i]) {
 				session.Sources[i].Used = true
 				found = true
 				break
@@ -475,7 +475,7 @@ func ApplyCitations(session *Session, reply string) []string {
 	}
 	if len(seen) == 0 {
 		for _, item := range session.Sources {
-			if item.ID != "" && item.ReadStatus == "read" {
+			if citable(item) {
 				warnings = append(warnings, "已读取联网资料，但回复未标注网页引用")
 				break
 			}
@@ -491,7 +491,7 @@ func ContextText(session *Session) string {
 	}
 	var b strings.Builder
 	for _, item := range session.Sources {
-		if item.ID == "" || item.ReadStatus != "read" {
+		if !citable(item) {
 			continue
 		}
 		fmt.Fprintf(&b, "[%s] %s\nURL: %s\n", item.ID, item.Title, item.URL)

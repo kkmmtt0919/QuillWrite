@@ -42,12 +42,12 @@ func TestDeepSeekResearchFetchAndFailure(t *testing.T) {
 	client.DeepSeekAPIKey = "test-key"
 	client.deepSeekBaseURL = server.URL
 	plan := Plan{NeedSearch: true, Recent: true, Queries: []string{"电影新闻"}}
-	result := client.Research(context.Background(), "电影新闻", plan, nil)
+	result := client.Research(context.Background(), "电影新闻", plan)
 	if result.Status != "complete" || len(result.Sources) == 0 || result.Sources[0].ID == "" || result.Sources[0].RecentConfirmed || fetches == 0 {
 		t.Fatalf("unexpected research result: %+v", result)
 	}
 	fail = true
-	result = client.Research(context.Background(), "电影新闻", plan, nil)
+	result = client.Research(context.Background(), "电影新闻", plan)
 	if result.Status != "failed" || len(result.Sources) != 0 || searches == 0 {
 		t.Fatalf("failure was not surfaced: %+v", result)
 	}
@@ -95,7 +95,7 @@ func TestResearchNeverExceedsFiveSearchCalls(t *testing.T) {
 	defer provider.Close()
 	client := NewClient(provider.URL)
 	client.bingRSSURL = provider.URL + "/rss"
-	result := client.Research(context.Background(), "电影", Plan{NeedSearch: true, Queries: []string{"a", "b", "c", "d", "e", "f"}}, nil)
+	result := client.Research(context.Background(), "电影", Plan{NeedSearch: true, Queries: []string{"a", "b", "c", "d", "e", "f"}})
 	if count != 5 || fallbackCount != 5 || result.SearchCount != 5 || result.Status != "empty" {
 		t.Fatalf("budget not enforced: calls=%d, fallback calls=%d, session=%+v", count, fallbackCount, result)
 	}
@@ -149,8 +149,8 @@ func TestDeepSeekSearchUsesServerContentAndDate(t *testing.T) {
 }
 
 func TestCitationUsesOnlyReadSourceAndKeepsOldIDs(t *testing.T) {
-	old := &Session{Status: "complete", Sources: []Source{{ID: "W1", URL: "https://example.com/old", ReadStatus: "read"}}}
-	newer := &Session{Status: "complete", Sources: []Source{{ID: "W1", URL: "https://example.com/new", ReadStatus: "read"}}}
+	old := &Session{Status: "complete", Sources: []Source{{ID: "W1", URL: "https://example.com/old", ReadStatus: "read", Excerpt: strings.Repeat("原文内容", 40)}}}
+	newer := &Session{Status: "complete", Sources: []Source{{ID: "W1", URL: "https://example.com/new", ReadStatus: "read", Excerpt: strings.Repeat("原文内容", 40)}}}
 	merged := Merge(old, newer)
 	if len(merged.Sources) != 2 || merged.Sources[0].ID != "W1" || merged.Sources[1].ID != "W2" {
 		t.Fatalf("citation identifiers changed: %+v", merged.Sources)

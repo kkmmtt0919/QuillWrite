@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 	"writing-workbench/internal/memory"
 )
@@ -42,6 +43,10 @@ func callMoonshotWithEffort(systemPrompt, userMessage, effort string) (string, e
 }
 
 func sendMoonshot(messages []ChatMessage, effort string) (string, error) {
+	return sendMoonshotWithClient(messages, effort, moonshotClient)
+}
+
+func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.Client) (string, error) {
 	body := map[string]any{"model": "kimi-k3.1-pro", "messages": messages}
 	if effort != "" {
 		body["reasoning_effort"] = effort
@@ -68,7 +73,7 @@ func sendMoonshot(messages []ChatMessage, effort string) (string, error) {
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 
-	res, err := moonshotClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("请求 Moonshot: %w", err)
 	}
@@ -102,6 +107,22 @@ func sendMoonshot(messages []ChatMessage, effort string) (string, error) {
 type Moonshot struct {
 	context  PromptContext
 	memories []memory.Entry
+	client   *http.Client
+	calls    *atomic.Int64
+}
+
+func (m Moonshot) WithHTTPClient(client *http.Client) Moonshot  { m.client = client; return m }
+func (m Moonshot) WithCallCounter(calls *atomic.Int64) Moonshot { m.calls = calls; return m }
+func (m Moonshot) httpClient() *http.Client {
+	if m.client != nil {
+		return m.client
+	}
+	return moonshotClient
+}
+func (m Moonshot) countCall() {
+	if m.calls != nil {
+		m.calls.Add(1)
+	}
 }
 
 func (m Moonshot) Chat(input string) (string, error) {

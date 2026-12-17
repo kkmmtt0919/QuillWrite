@@ -56,12 +56,14 @@ func (c *Client) searchDeepSeek(ctx context.Context, query string, recent bool, 
 	}
 	var response struct {
 		Results []struct {
-			Title   string `json:"title"`
-			URL     string `json:"url"`
-			Snippet string `json:"snippet"`
-			Summary string `json:"summary"`
-			Content string `json:"content"`
-			Date    string `json:"date"`
+			Title       string   `json:"title"`
+			URL         string   `json:"url"`
+			Snippet     string   `json:"snippet"`
+			Summary     string   `json:"summary"`
+			Content     string   `json:"content"`
+			Date        string   `json:"date"`
+			RerankScore *float64 `json:"rerank_score"`
+			Authority   *int     `json:"authority"`
 		} `json:"results"`
 	}
 	if err := c.deepSeekRequest(ctx, "/search", map[string]any{"query": query, "count": limit, "need_content": true}, &response); err != nil {
@@ -74,6 +76,12 @@ func (c *Client) searchDeepSeek(ctx context.Context, query string, recent bool, 
 			continue
 		}
 		item := Source{Title: clean(hit.Title, 200), Provider: "deepseek", URL: parsed.String(), Domain: strings.ToLower(parsed.Hostname()), Snippet: clean(hit.Snippet, 500), Summary: clean(hit.Summary, 1000), ReadStatus: "unread"}
+		if hit.RerankScore != nil && *hit.RerankScore >= 0 && *hit.RerankScore <= 3 {
+			item.RerankScore = hit.RerankScore
+		}
+		if hit.Authority != nil && *hit.Authority >= 0 && *hit.Authority <= 4 {
+			item.Authority = hit.Authority
+		}
 		if item.Snippet == "" {
 			item.Snippet = clean(hit.Summary, 500)
 		}
@@ -82,9 +90,11 @@ func (c *Client) searchDeepSeek(ctx context.Context, query string, recent bool, 
 		}
 		if len([]rune(strings.TrimSpace(hit.Content))) >= 120 {
 			item.Excerpt = relevantExcerpt(hit.Content, query)
-			if item.Excerpt != "" {
+			if len([]rune(strings.TrimSpace(item.Excerpt))) >= 120 {
 				item.ReadStatus = "read"
 				item.RetrievedAt = time.Now().UTC().Format(time.RFC3339)
+			} else {
+				item.Excerpt = ""
 			}
 		}
 		results = append(results, item)
@@ -109,5 +119,9 @@ func (c *Client) fetchDeepSeek(ctx context.Context, target, query string) (artic
 	if len([]rune(strings.TrimSpace(response.Content))) < 120 {
 		return articleText{}, errors.New("DeepSeek 未返回足够的网页正文")
 	}
-	return articleText{Title: clean(response.Title, 200), URL: target, Excerpt: relevantExcerpt(response.Content, query)}, nil
+	excerpt := relevantExcerpt(response.Content, query)
+	if len([]rune(strings.TrimSpace(excerpt))) < 120 {
+		return articleText{}, errors.New("DeepSeek 未返回足够的网页正文摘录")
+	}
+	return articleText{Title: clean(response.Title, 200), URL: target, Excerpt: excerpt}, nil
 }

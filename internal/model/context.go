@@ -37,6 +37,15 @@ func (m Moonshot) call(system, input string) (string, error) {
 }
 
 func (m Moonshot) callWithEffort(system, input, effort string) (string, error) {
+	messages, err := m.messages(system, input)
+	if err != nil {
+		return "", err
+	}
+	m.countCall()
+	return sendMoonshotWithClient(messages, effort, m.httpClient())
+}
+
+func (m Moonshot) messages(system, input string) ([]ChatMessage, error) {
 	system = m.personalizedSystem(system)
 	state := m.context
 	state.History = nil
@@ -51,7 +60,7 @@ func (m Moonshot) callWithEffort(system, input, effort string) (string, error) {
 	messages := []ChatMessage{{Role: "system", Content: system}}
 	tokens := EstimateTokens(system) + EstimateTokens(input) + 32
 	if tokens > MaxInputTokens {
-		return "", ErrContextTooLarge
+		return nil, ErrContextTooLarge
 	}
 	// Keep whole recent turns. Drop oldest turns first; never truncate the draft.
 	history := m.context.History
@@ -71,7 +80,7 @@ func (m Moonshot) callWithEffort(system, input, effort string) (string, error) {
 	}
 	messages = append(messages, history[start:]...)
 	messages = append(messages, ChatMessage{Role: "user", Content: input})
-	return sendMoonshot(messages, effort)
+	return messages, nil
 }
 
 type TurnDecision struct {

@@ -70,7 +70,10 @@ func (m Moonshot) ParseMemoryCommand(input string, entries []memory.Entry) (Memo
 		known = append(known, e)
 	}
 	data, _ := json.Marshal(map[string]any{"request": input, "existing": known, "older_entries_omitted": len(known) != len(entries)})
-	result, err := callMoonshot(prompt, string(data))
+	// Memory commands must never receive the current draft or chat history.
+	parser := m.WithContext(PromptContext{})
+	parser.memories = nil
+	result, err := parser.call(prompt, string(data))
 	if err != nil {
 		return MemoryDecision{}, err
 	}

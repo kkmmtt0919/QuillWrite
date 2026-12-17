@@ -28,8 +28,8 @@ func (s *SQLite) SaveWebEnabled(owner string, enabled bool) error {
 	return err
 }
 
-// Credibility has a neutral prior of two successful and two failed checks.
-// Searching or citing a source never changes these counters.
+// SourceCredibility reads legacy manual reviews. Web research ranking does not use it.
+// Existing review records are retained for compatibility.
 func (s *SQLite) SourceCredibility(owner, domain string) (float64, error) {
 	if owner == "" || strings.TrimSpace(domain) == "" {
 		return 0.5, nil

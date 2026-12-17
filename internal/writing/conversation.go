@@ -15,6 +15,7 @@ type Conversation struct {
 // Messages are persisted history; context selection excludes pending/error turns.
 type Message struct {
 	ID             string `json:"id"`
+	ClientID       string `json:"client_id,omitempty"`
 	Role           string `json:"role"`
 	Content        string `json:"content"`
 	Kind           string `json:"kind,omitempty"`

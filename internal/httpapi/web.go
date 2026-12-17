@@ -11,8 +11,6 @@ import (
 type WebRepository interface {
 	WebEnabled(owner string) (bool, error)
 	SaveWebEnabled(owner string, enabled bool) error
-	SourceCredibility(owner, domain string) (float64, error)
-	ReviewSource(owner, domain, sourceURL, verdict string) (float64, error)
 }
 
 func WithWebResearch(client *webresearch.Client, repo WebRepository) HandlerOption {

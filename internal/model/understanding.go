@@ -1,0 +1,196 @@
+package model
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"writing-workbench/internal/webresearch"
+)
+
+// The first streamed line is private routing metadata. Only text after that
+// line, and only for a validated non-search chat, may reach the user.
+type Understanding struct {
+	Action             string   `json:"action"`
+	Intent             string   `json:"intent"`
+	EffectiveRequest   string   `json:"effective_request"`
+	Clarification      string   `json:"clarification"`
+	NeedSearch         bool     `json:"need_search"`
+	Recent             bool     `json:"recent"`
+	Queries            []string `json:"queries"`
+	BaseMaterial       int      `json:"base_material"`
+	ReferenceMaterials []int    `json:"reference_materials"`
+	Reply              string   `json:"-"`
+}
+
+func (u *Understanding) validate(hasOutline, hasDraft, webEnabled bool, materials int) error {
+	switch u.Action {
+	case "chat":
+		if u.Intent != "chat" {
+			return errors.New("聊天动作与意图不一致")
+		}
+		if strings.TrimSpace(u.EffectiveRequest) != "" {
+			return errors.New("聊天不应修改当前任务要求")
+		}
+	case "new_task":
+		if u.Intent != "create" && u.Intent != "rewrite" && u.Intent != "synthesize" {
+			return errors.New("新任务意图无效")
+		}
+	case "revise_outline", "approve":
+		if !hasOutline || u.Intent != "create" {
+			return errors.New("当前没有可操作的提纲")
+		}
+	case "revise_draft":
+		if !hasDraft || (u.Intent != "create" && u.Intent != "rewrite" && u.Intent != "synthesize") {
+			return errors.New("当前没有可修改的稿件")
+		}
+	case "clarify":
+		if strings.TrimSpace(u.Clarification) == "" {
+			return errors.New("缺少澄清问题")
+		}
+		u.NeedSearch = false
+		return nil
+	default:
+		return errors.New("消息动作无效")
+	}
+	if u.Action != "chat" && strings.TrimSpace(u.EffectiveRequest) == "" {
+		return errors.New("缺少完整有效要求")
+	}
+	if !u.NeedSearch {
+		u.Recent = false
+		u.Queries = nil
+	}
+	if err := validateMaterialRoles(u.BaseMaterial, u.ReferenceMaterials, materials); err != nil {
+		return err
+	}
+	if u.NeedSearch && webEnabled {
+		if len(u.Queries) == 0 {
+			return errors.New("缺少检索查询")
+		}
+		if len(u.Queries) > 5 {
+			u.Queries = u.Queries[:5]
+		}
+	}
+	return nil
+}
+
+func (u Understanding) Plan() webresearch.Plan {
+	return webresearch.Plan{NeedSearch: u.NeedSearch, Recent: u.Recent, Queries: u.Queries}
+}
+
+func (m Moonshot) Understand(input string, hasSource bool, names []string, hasOutline, hasDraft, webEnabled bool, delta func(string)) (Understanding, error) {
+	const system = `理解本轮消息并决定操作。第一行必须是单行JSON元数据，字段 action, intent, effective_request, clarification, need_search, recent, queries, base_material, reference_materials。不要代码围栏，不要输出思考过程。第一行结束后换行。仅当 action=chat 且 need_search=false 时，在第二行开始直接输出给用户的自然语言回复；其他情况在第一行结束后停止。
+action=chat 用于闲聊或讨论，包括依赖当前稿件的提问；intent=chat。new_task 用于独立新写、改写、综合，intent=create/rewrite/synthesize。revise_outline、approve 用于当前提纲，intent=create。revise_draft 用于当前全文，intent 沿用写作类型。对象不明确用 clarify，提供一个 clarification 问题。不要把对文章的提问当作修改。再短一点、改成300字在有当前稿件时属于修改。
+修改时 effective_request 保留当前有效要求中未被修改的约束，用新要求替代冲突旧值。新任务不继承无关要求。chat 的 effective_request 为空。涉及最新事件、外部事实或明确要求联网时 need_search=true，queries 给出最多5个具体查询；近期消息 recent=true。纯闲聊及仅修改已有文字通常不搜索。不能在检索前输出答案。附件角色 base_material=0 表示独立原文，附件编号从1开始，reference_materials 为参考附件编号。缺少底稿或目标不清时澄清。`
+	data, _ := json.Marshal(map[string]any{"request": input, "has_source": hasSource, "materials": names, "has_outline": hasOutline, "has_draft": hasDraft, "web_enabled": webEnabled})
+	messages, err := m.messages(system, string(data))
+	if err != nil {
+		return Understanding{}, err
+	}
+	payload, err := json.Marshal(map[string]any{"model": "kimi-k3.1-pro", "messages": messages, "stream": true, "reasoning_effort": "low"})
+	if err != nil {
+		return Understanding{}, err
+	}
+	key, err := moonshotAPIKey()
+	if err != nil {
+		return Understanding{}, err
+	}
+	req, err := http.NewRequest(http.MethodPost, "https://api.moonshot.cn/v1/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return Understanding{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	m.countCall()
+	res, err := m.httpClient().Do(req)
+	if err != nil {
+		return Understanding{}, fmt.Errorf("消息理解请求失败: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return Understanding{}, fmt.Errorf("消息理解返回 HTTP %d", res.StatusCode)
+	}
+	return readUnderstanding(res.Body, hasOutline, hasDraft, webEnabled, len(names), delta)
+}
+
+func readUnderstanding(body io.Reader, hasOutline, hasDraft, webEnabled bool, materials int, delta func(string)) (Understanding, error) {
+	var u Understanding
+	var header, reply strings.Builder
+	parsed, done := false, false
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 4096), 2<<20)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if raw == "[DONE]" {
+			done = true
+			break
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
+			return u, errors.New("消息流格式无效")
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+		part := chunk.Choices[0].Delta.Content
+		if !parsed {
+			before, after, found := strings.Cut(part, "\n")
+			header.WriteString(before)
+			if header.Len() > 16384 {
+				return u, errors.New("消息理解结果过长")
+			}
+			if !found {
+				continue
+			}
+			if err := json.Unmarshal([]byte(strings.TrimSpace(header.String())), &u); err != nil {
+				return u, errors.New("无法解析消息理解结果")
+			}
+			if err := u.validate(hasOutline, hasDraft, webEnabled, materials); err != nil {
+				return u, err
+			}
+			parsed = true
+			part = after
+		}
+		if u.Action == "chat" && !u.NeedSearch {
+			reply.WriteString(part)
+			if part != "" && delta != nil {
+				delta(part)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return u, err
+	}
+	if !parsed && done && header.Len() > 0 {
+		if err := json.Unmarshal([]byte(strings.TrimSpace(header.String())), &u); err != nil {
+			return u, errors.New("无法解析消息理解结果")
+		}
+		if err := u.validate(hasOutline, hasDraft, webEnabled, materials); err != nil {
+			return u, err
+		}
+		parsed = true
+	}
+	if !parsed || !done {
+		return u, errors.New("消息流提前中断，请重试")
+	}
+	u.Reply = strings.TrimSpace(reply.String())
+	if u.Action == "chat" && !u.NeedSearch && u.Reply == "" {
+		return u, errors.New("聊天回复为空")
+	}
+	return u, nil
+}
