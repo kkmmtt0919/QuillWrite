@@ -53,14 +53,18 @@ func TestLongTermMemoryCommandsSettingsAndCrossConversationUse(t *testing.T) {
 	defer db.Close()
 	runs := map[string]writing.Run{"seed": {ID: "seed", TaskID: "seed", OwnerID: "alice", ConversationID: "c1", Intent: "create", Status: "completed", Topic: "旧稿", Result: "已有稿件"}}
 	conversations := map[string]writing.Conversation{"c1": {ID: "c1", OwnerID: "alice", ActiveRunID: "seed", Messages: []writing.Message{}}, "c2": {ID: "c2", OwnerID: "alice", Messages: []writing.Message{}}, "b1": {ID: "b1", OwnerID: "bob", Messages: []writing.Message{}}}
+	if err := db.Save(store.RunSnapshot{Runs: runs, NextID: 1, Conversations: conversations, NextConversationID: 4}); err != nil {
+		t.Fatal(err)
+	}
 	failMemorySave := false
 	h := NewConversationHandler(runs, 1, conversations, 4, model.Moonshot{}, func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int) error {
-		return db.Save(store.RunSnapshot{Runs: r, NextID: n, Conversations: c, NextConversationID: nc})
-	}, WithLongTermMemory(db, func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int, owner string, change memory.Change) error {
-		if failMemorySave {
+		t.Error("unexpected full save")
+		return errors.New("unexpected full save")
+	}, WithLongTermMemory(db, nil), WithIncrementalSave(func(change store.Changes) error {
+		if failMemorySave && change.Memory != nil {
 			return errors.New("simulated save failure")
 		}
-		return db.SaveWithMemory(store.RunSnapshot{Runs: r, NextID: n, Conversations: c, NextConversationID: nc}, owner, change)
+		return db.ApplyChanges(change)
 	}))
 	request := func(owner, method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

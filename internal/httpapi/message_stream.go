@@ -27,6 +27,7 @@ type acceptedMessage struct {
 	Started                time.Time
 	Latency                *runLatency
 	generated, base        *writing.Run
+	committed              bool
 	first                  sync.Once
 }
 

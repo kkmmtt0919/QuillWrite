@@ -10,7 +10,6 @@ import (
 
 	"writing-workbench/internal/auth"
 	"writing-workbench/internal/httpapi"
-	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/store"
 	"writing-workbench/internal/webresearch"
@@ -87,11 +86,9 @@ func main() {
 			log.Fatalf("保存历史数据归属失败：%v", err)
 		}
 	}
-	handler := httpapi.NewConversationHandler(runs, nextID, conversations, nextConversationID, moonshot, func(runs map[string]writing.Run, nextID int, conversations map[string]writing.Conversation, nextConversationID int) error {
-		return database.Save(store.RunSnapshot{Runs: runs, NextID: nextID, Conversations: conversations, NextConversationID: nextConversationID})
-	}, httpapi.WithLongTermMemory(database, func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int, owner string, change memory.Change) error {
-		return database.SaveWithMemory(store.RunSnapshot{Runs: r, NextID: n, Conversations: c, NextConversationID: nc}, owner, change)
-	}), httpapi.WithPreferences(database), httpapi.WithWebResearch(newWebClient(), database))
+	handler := httpapi.NewConversationHandler(runs, nextID, conversations, nextConversationID, moonshot, nil,
+		httpapi.WithLongTermMemory(database, nil), httpapi.WithIncrementalSave(database.ApplyChanges),
+		httpapi.WithPreferences(database), httpapi.WithWebResearch(newWebClient(), database))
 
 	log.Printf("Listening on http://%s", addr)
 	log.Fatal(http.Serve(listener, accounts.Handler(handler)))

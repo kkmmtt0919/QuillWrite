@@ -9,6 +9,7 @@ import (
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/preferences"
+	"writing-workbench/internal/store"
 	"writing-workbench/internal/webresearch"
 	"writing-workbench/internal/writing"
 )
@@ -20,8 +21,13 @@ type handlerOptions struct {
 	webRepo        WebRepository
 	memories       memory.Repository
 	saveWithMemory MemorySnapshotSave
+	applyChanges   func(store.Changes) error
 }
 type HandlerOption func(*handlerOptions)
+
+func WithIncrementalSave(save func(store.Changes) error) HandlerOption {
+	return func(o *handlerOptions) { o.applyChanges = save }
+}
 
 func WithLongTermMemory(repo memory.Repository, save MemorySnapshotSave) HandlerOption {
 	return func(o *handlerOptions) { o.memories = repo; o.saveWithMemory = save }

@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -20,6 +19,7 @@ import (
 	intentrules "writing-workbench/internal/intent"
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/store"
 	"writing-workbench/internal/webresearch"
 	"writing-workbench/internal/writing"
 )
@@ -36,7 +36,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		opt(&options)
 	}
 
-	var mu sync.Mutex
+	var mu measuredMutex
 	streams := map[string]*messageStream{}
 	executions := map[string]*runExecution{}
 	// Call while mu is held.
@@ -64,7 +64,38 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		return true
 	}
 
-	save := func(r map[string]writing.Run, n int) error { return saveAll(r, n, conversations, nextConversationID) }
+	// Writes remain serialized with mutations. No older snapshot can overtake a newer one.
+	commit := func(changes store.Changes) error {
+		started := time.Now()
+		changes.LockWait = mu.wait
+		var err error
+		if options.applyChanges != nil {
+			err = options.applyChanges(changes)
+		} else if changes.Memory != nil {
+			if options.saveWithMemory == nil {
+				err = fmt.Errorf("memory transaction unavailable")
+			} else {
+				err = options.saveWithMemory(runs, nextID, conversations, nextConversationID, changes.MemoryOwner, *changes.Memory)
+			}
+		} else if saveAll != nil {
+			err = saveAll(runs, nextID, conversations, nextConversationID)
+		} else {
+			err = fmt.Errorf("storage unavailable")
+		}
+		messages := 0
+		for _, c := range changes.Conversations {
+			messages += len(c.Messages)
+		}
+		log.Printf("保存 | 原因=%s | 等锁=%s | 事务=%s | 对话=%d 消息=%d 任务=%d 删除对话=%d 删除任务=%d | 错误=%v", changes.Reason, mu.wait, time.Since(started), len(changes.Conversations), messages, len(changes.Runs), len(changes.DeleteConversations), len(changes.DeleteRuns), err)
+		return err
+	}
+	persist := func(reason, cid string, ids []string, messages ...string) error {
+		changes, err := collectChanges(reason, cid, ids, messages, runs, conversations, nextID, nextConversationID)
+		if err != nil {
+			return err
+		}
+		return commit(changes)
+	}
 	currentTaskVersion := func(run writing.Run) bool {
 		active, ok := writing.ActiveRun(conversations[run.ConversationID], runs)
 		if !ok || active.ID == run.ID {
@@ -83,8 +114,8 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 	appendMessage := func(id, role, content, kind, runID string, version int) string {
 		conversation := conversations[id]
 		messageID := fmt.Sprintf("%s-m%d", id, len(conversation.Messages)+1)
-		// Copy before appending so a failed save can restore the previous snapshot.
-		conversation.Messages = append(append([]writing.Message(nil), conversation.Messages...), writing.Message{ID: messageID, Role: role, Content: content, Kind: kind, RunID: runID, OutlineVersion: version})
+		// Appending leaves existing elements unchanged. A failed save can restore the old length.
+		conversation.Messages = append(conversation.Messages, writing.Message{ID: messageID, Role: role, Content: content, Kind: kind, RunID: runID, OutlineVersion: version})
 		conversation.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		conversations[id] = conversation
 		return messageID
@@ -94,10 +125,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return
 		}
 		conversation := conversations[conversationID]
-		for i := range conversation.Messages {
-			if conversation.Messages[i].ID != messageID {
-				continue
-			}
+		if i, ok := messageAt(conversation, messageID); ok {
 			message := &conversation.Messages[i]
 			message.RunID = run.ID
 			message.Content = run.Result
@@ -144,11 +172,11 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			return run, fmt.Errorf("当前对话仍在处理上一条消息，请稍后操作。")
 		}
 		before := conversations[run.ConversationID]
-		appendMessage(run.ConversationID, "user", content, "action", run.ID, run.OutlineVersion)
+		userID := appendMessage(run.ConversationID, "user", content, "action", run.ID, run.OutlineVersion)
 		updated := run
 		updated.ReplyMessageID = appendMessage(run.ConversationID, "assistant", "正在处理…", "pending", run.ID, 0)
 		runs[run.ID] = updated
-		if err := save(runs, nextID); err != nil {
+		if err := persist("action_start", run.ConversationID, []string{run.ID}, userID, updated.ReplyMessageID); err != nil {
 			conversations[run.ConversationID] = before
 			runs[run.ID] = run
 			return run, fmt.Errorf("消息保存失败，请重试。")
@@ -163,19 +191,26 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		failed.Status = "failed"
 		failed.Result = message
 		finishReply(run.ConversationID, run.ReplyMessageID, failed)
-		if err := save(runs, nextID); err != nil {
+		if err := persist("action_error", run.ConversationID, nil, run.ReplyMessageID); err != nil {
 			log.Printf("保存操作失败状态: %v", err)
 		}
 	}
 	mux.HandleFunc("GET /api/conversations", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
 		query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-		list := make([]writing.Conversation, 0, len(conversations))
+		mu.Lock()
+		snapshots := make([]writing.Conversation, 0, len(conversations))
 		for _, conversation := range conversations {
 			if conversation.OwnerID != auth.UserID(r.Context()) {
 				continue
 			}
+			if query == "" {
+				conversation.Messages = nil
+			}
+			snapshots = append(snapshots, writing.CloneConversation(conversation))
+		}
+		mu.Unlock()
+		list := make([]writing.Conversation, 0, len(snapshots))
+		for _, conversation := range snapshots {
 			if query != "" {
 				matched := strings.Contains(strings.ToLower(conversation.Title), query)
 				for _, message := range conversation.Messages {
@@ -216,7 +251,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		nextConversationID++
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		conversations[id] = writing.Conversation{Memory: defaults, ID: id, OwnerID: auth.UserID(r.Context()), Title: "新对话", CreatedAt: now, UpdatedAt: now, Messages: []writing.Message{}}
-		if err := save(runs, nextID); err != nil {
+		if err := persist("conversation_create", id, nil); err != nil {
 			delete(conversations, id)
 			nextConversationID--
 			http.Error(w, "对话保存失败，请重试。", 500)
@@ -252,7 +287,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		updated.TitleEdited = true
 		updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		conversations[id] = updated
-		if err := save(runs, nextID); err != nil {
+		if err := persist("conversation_rename", id, nil); err != nil {
 			conversations[id] = before
 			http.Error(w, "对话名称保存失败，请重试。", http.StatusInternalServerError)
 			return
@@ -282,7 +317,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		updated := before
 		updated.Memory = &input
 		conversations[id] = updated
-		if err := save(runs, nextID); err != nil {
+		if err := persist("conversation_memory_settings", id, nil); err != nil {
 			conversations[id] = before
 			http.Error(w, "记忆设置保存失败", 500)
 			return
@@ -319,17 +354,15 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		for runID := range removedRuns {
 			delete(runs, runID)
 		}
-		var saveErr error
-		if r.URL.Query().Get("delete_memories") == "true" && options.memories != nil {
-			if options.saveWithMemory == nil {
-				saveErr = fmt.Errorf("memory transaction unavailable")
-			} else {
-				saveErr = options.saveWithMemory(runs, nextID, conversations, nextConversationID, owner, memory.Change{Action: "forget_source", SourceConversationID: id})
-			}
-		} else {
-			saveErr = save(runs, nextID)
+		changes := store.Changes{Reason: "conversation_delete", NextID: nextID, NextConversationID: nextConversationID, DeleteConversations: []string{id}}
+		for runID := range removedRuns {
+			changes.DeleteRuns = append(changes.DeleteRuns, runID)
 		}
-		if saveErr != nil {
+		if r.URL.Query().Get("delete_memories") == "true" && options.memories != nil {
+			changes.MemoryOwner = owner
+			changes.Memory = &memory.Change{Action: "forget_source", SourceConversationID: id}
+		}
+		if saveErr := commit(changes); saveErr != nil {
 			conversations[id] = before
 			for runID, run := range removedRuns {
 				runs[runID] = run
@@ -342,9 +375,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 	mux.HandleFunc("GET /api/conversations/{id}", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		defer mu.Unlock()
 		conversation, ok := conversations[r.PathValue("id")]
 		if !ok || conversation.OwnerID != auth.UserID(r.Context()) {
+			mu.Unlock()
 			http.Error(w, "对话不存在", 404)
 			return
 		}
@@ -352,12 +385,16 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		streamReplies := map[string]string{}
 		for _, message := range conversation.Messages {
 			if run, ok := runs[message.RunID]; ok && run.ConversationID == conversation.ID && ownsRun(r, run) {
-				tasks[run.ID] = run
+				if _, exists := tasks[run.ID]; !exists {
+					tasks[run.ID] = writing.CloneRun(run)
+				}
 				if execution := executions[run.ID]; execution != nil && message.Kind == "pending" && execution.replyID == message.ID {
 					streamReplies[run.ID] = message.ID
 				}
 			}
 		}
+		conversation = writing.CloneConversation(conversation)
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"conversation": conversation, "runs": tasks, "stream_replies": streamReplies})
 	})
@@ -385,6 +422,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		mu.Lock()
 		run, found := runs[id]
 		found = found && ownsRun(r, run)
+		if found {
+			run = writing.CloneRun(run)
+		}
 		mu.Unlock()
 
 		if !found {
@@ -458,7 +498,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				conversation.Title = string(title)
 				conversations[input.ConversationID] = conversation
 			}
-			if err := save(runs, nextID); err != nil {
+			if err := persist("legacy_accept", input.ConversationID, nil, userMessageID, replyID); err != nil {
 				conversations[input.ConversationID] = before
 				mu.Unlock()
 				http.Error(w, "消息保存失败，请重试。", 500)
@@ -474,6 +514,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					return
 				}
 				conversation := conversations[input.ConversationID]
+				conversation.Messages = append([]writing.Message(nil), conversation.Messages...)
 				for i := range conversation.Messages {
 					if conversation.Messages[i].ID == replyID {
 						conversation.Messages[i].Content = message
@@ -493,7 +534,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					}
 				}
 				conversations[input.ConversationID] = conversation
-				if err := save(runs, nextID); err != nil {
+				if err := persist("reply_error", input.ConversationID, nil, replyID); err != nil {
 					log.Printf("保存回复失败: %v", err)
 				}
 				mu.Unlock()
@@ -504,7 +545,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		// Only the explicit current user request is eligible. Attachments and
 		// generated text can never become personal memory through this path.
 		if options.memories != nil && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 && memory.CommandCandidate(input.Topic) {
-			if input.ConversationID == "" || options.saveWithMemory == nil {
+			if input.ConversationID == "" || (options.saveWithMemory == nil && options.applyChanges == nil) {
 				reject("请先新建对话，再发送长期记忆指令。", 422)
 				return
 			}
@@ -566,9 +607,29 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				}
 				updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 				conversations[input.ConversationID] = updated
-				err = options.saveWithMemory(runs, nextID, conversations, nextConversationID, auth.UserID(r.Context()), change)
+				var runIDs []string
+				var previousRun writing.Run
+				if accepted != nil {
+					previousRun = runs[accepted.RunID]
+					completed := previousRun
+					completed.Status, completed.Phase, completed.Intent, completed.Result = "completed", "done", "chat", message
+					runs[completed.ID] = completed
+					runIDs = []string{completed.ID}
+				}
+				changes, collectErr := collectChanges("memory_command", input.ConversationID, runIDs, []string{replyID}, runs, conversations, nextID, nextConversationID)
+				if collectErr != nil {
+					err = collectErr
+				} else {
+					changes.MemoryOwner, changes.Memory = auth.UserID(r.Context()), &change
+					err = commit(changes)
+				}
 				if err != nil {
 					conversations[input.ConversationID] = before
+					if accepted != nil {
+						runs[accepted.RunID] = previousRun
+					}
+				} else if accepted != nil {
+					accepted.committed = true
 				}
 				mu.Unlock()
 				if err != nil {
@@ -891,50 +952,61 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				run.Source = active.Result
 			}
 		}
-		previousRun := runs[id]
-		runs[id] = run
-		if input.ConversationID != "" {
-			conversation := conversations[input.ConversationID]
-			for i := range conversation.Messages {
-				if conversation.Messages[i].ID == userMessageID {
+		// The accepted chat already has a durable pending reply. A plain chat has
+		// no additional recovery state until its final result is committed.
+		plainChat := accepted != nil && unified != nil && unified.Action == "chat" && !unified.NeedSearch && !unified.MaterialAnswer && run.Action == ""
+		if plainChat {
+			runs[id] = run
+		} else {
+			previousRun := runs[id]
+			beforeCheckpoint := conversations[input.ConversationID]
+			previousMessages := map[int]writing.Message{}
+			for _, messageID := range []string{userMessageID, replyID} {
+				if i, ok := messageAt(beforeCheckpoint, messageID); ok {
+					previousMessages[i] = beforeCheckpoint.Messages[i]
+				}
+			}
+			runs[id] = run
+			if input.ConversationID != "" {
+				conversation := conversations[input.ConversationID]
+				if i, ok := messageAt(conversation, userMessageID); ok {
 					conversation.Messages[i].RunID = id
 				}
-			}
-			conversations[input.ConversationID] = conversation
-		}
-		finishReply(run.ConversationID, replyID, run)
-		if replyID != "" {
-			if accepted != nil {
-				accepted.Latency.mark("run_save_begin")
-			}
-			if err := save(runs, nextID); err != nil {
-				if accepted != nil {
-					runs[id] = previousRun
-				} else {
-					delete(runs, id)
-				}
-				if accepted == nil {
-					nextID--
-				}
-				conversation := conversations[input.ConversationID]
-				for i := range conversation.Messages {
-					if conversation.Messages[i].ID == userMessageID || conversation.Messages[i].ID == replyID {
-						conversation.Messages[i].RunID = ""
-					}
-				}
 				conversations[input.ConversationID] = conversation
-				mu.Unlock()
-				reject("任务保存失败，请重试。", 500)
-				return
 			}
-			if accepted != nil {
-				accepted.Latency.mark("run_save_end")
+			finishReply(run.ConversationID, replyID, run)
+			if replyID != "" {
+				if accepted != nil {
+					accepted.Latency.mark("run_save_begin")
+				}
+				if err := persist("run_checkpoint", input.ConversationID, []string{id}, userMessageID, replyID); err != nil {
+					if accepted != nil {
+						runs[id] = previousRun
+					} else {
+						delete(runs, id)
+					}
+					if accepted == nil {
+						nextID--
+					}
+					for i, message := range previousMessages {
+						beforeCheckpoint.Messages[i] = message
+					}
+					conversations[input.ConversationID] = beforeCheckpoint
+					mu.Unlock()
+					reject("任务保存失败，请重试。", 500)
+					return
+				}
+				if accepted != nil {
+					accepted.Latency.mark("run_save_end")
+				}
 			}
 		}
 		mu.Unlock()
 		log.Printf("任务 %s | 意图识别 | 来源=%s | 意图=%s | 耗时=%s | 成功", id, classificationSource, intent, classificationElapsed)
 
 		work := func(task writing.Run, referenceText string) {
+			checkpointFailed := false
+			searchStarted := false
 			task.Research = webresearch.Clone(task.Research)
 			if options.webRepo != nil && (task.Intent == "create" || task.Intent == "chat" || task.Action == "revise_outline" || task.Action == "revise_draft") {
 				switch {
@@ -978,11 +1050,18 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 						}
 						progress := task
 						progress.Research = &webresearch.Session{Status: "searching", Queries: append([]string(nil), plan.Queries...), Message: "正在搜索并读取网页来源…"}
+						previous := runs[task.ID]
 						runs[task.ID] = progress
-						if err := save(runs, nextID); err != nil {
+						if err := persist("search_start", "", []string{task.ID}); err != nil {
+							runs[task.ID] = previous
+							checkpointFailed = true
 							log.Printf("保存检索开始状态失败: %v", err)
 						}
 						mu.Unlock()
+						if checkpointFailed {
+							break
+						}
+						searchStarted = true
 						searchParent := context.WithoutCancel(r.Context())
 						if accepted != nil {
 							searchParent = r.Context()
@@ -1010,7 +1089,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					}
 				}
 			}
-			if task.Research != nil {
+			if task.Research != nil && searchStarted && !checkpointFailed {
 				mu.Lock()
 				if !isCurrent(accepted) {
 					mu.Unlock()
@@ -1018,8 +1097,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				}
 				progress := task
 				progress.Research = webresearch.Clone(task.Research)
+				previous := runs[task.ID]
 				runs[task.ID] = progress
-				if err := save(runs, nextID); err != nil {
+				if err := persist("search_result", "", []string{task.ID}); err != nil {
+					runs[task.ID] = previous
+					task.Research = previous.Research
+					checkpointFailed = true
 					log.Printf("保存检索进度失败: %v", err)
 				}
 				mu.Unlock()
@@ -1038,7 +1121,10 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			generationStarted := time.Now()
 			var generated writing.Run
-			if unified != nil && unified.MaterialAnswer {
+			if checkpointFailed {
+				generated = task
+				generated.Status, generated.Result = "failed", "检索状态保存失败，请重试。"
+			} else if unified != nil && unified.MaterialAnswer {
 				generated = task
 				answer, err := runner.AnswerMaterials(input.Topic, currentEvidence)
 				if err != nil {
@@ -1085,7 +1171,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			if accepted != nil {
 				accepted.Latency.mark("work_save_begin")
 			}
-			if err := save(runs, nextID); err != nil {
+			if err := persist("legacy_result", task.ConversationID, []string{task.ID}, task.ReplyMessageID); err != nil {
 				log.Printf("保存任务失败: %v", err)
 				generated = task
 				generated.Status, generated.Phase, generated.Result = "failed", "failed", "回复保存失败，请重试。"
@@ -1094,7 +1180,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				c := conversations[task.ConversationID]
 				c.ActiveRunID = previousActive
 				conversations[task.ConversationID] = c
-				if err := save(runs, nextID); err != nil {
+				if err := persist("legacy_result_error", task.ConversationID, []string{task.ID}, task.ReplyMessageID); err != nil {
 					log.Printf("保存失败状态失败: %v", err)
 				}
 			}
@@ -1239,7 +1325,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		run.RequestInput = &original
 		runs[id] = run
 		latency.mark("accept_save_begin")
-		if err := save(runs, nextID); err != nil {
+		if err := persist("accept", c.ID, []string{id}, userID, replyID); err != nil {
 			delete(runs, id)
 			nextID--
 			conversations[c.ID] = before
@@ -1313,7 +1399,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				runs[id] = result
 			}
 			latency.mark("final_save_begin")
-			if err := save(runs, nextID); err != nil {
+			if err := func() error {
+				if a.committed {
+					return nil
+				}
+				return persist("result", input.ConversationID, []string{id}, replyID)
+			}(); err != nil {
 				failed = true
 				if a.base != nil {
 					result = *a.base
@@ -1328,7 +1419,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					c.ActiveRunID = previousActive
 					conversations[c.ID] = c
 				}
-				if err := save(runs, nextID); err != nil {
+				if err := persist("result_error", input.ConversationID, []string{id}, replyID); err != nil {
 					log.Printf("保存失败状态失败: %v", err)
 				}
 				log.Printf("任务 %s | 保存最终状态失败", id)
@@ -1352,21 +1443,24 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 	})
 	mux.HandleFunc("GET /api/conversations/{id}/messages/{client_id}", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		defer mu.Unlock()
 		c, ok := conversations[r.PathValue("id")]
 		if !ok || c.OwnerID != auth.UserID(r.Context()) {
+			mu.Unlock()
 			http.Error(w, "对话不存在。", 404)
 			return
 		}
 		for _, m := range c.Messages {
 			if m.Role == "user" && m.ClientID == r.PathValue("client_id") {
 				if run, ok := runs[m.RunID]; ok {
+					response := acceptedResponse(c, m, run)
+					mu.Unlock()
 					w.Header().Set("Content-Type", "application/json")
-					json.NewEncoder(w).Encode(acceptedResponse(c, m, run))
+					json.NewEncoder(w).Encode(response)
 					return
 				}
 			}
 		}
+		mu.Unlock()
 		http.Error(w, "尚未找到此消息。", 404)
 	})
 	mux.HandleFunc("GET /api/runs/{id}/events", func(w http.ResponseWriter, r *http.Request) {
@@ -1477,7 +1571,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		// Once stopping has won the lock, the upstream must never resume,
 		// even if the terminal snapshot cannot be saved.
 		execution.cancel()
-		if err := save(runs, nextID); err != nil {
+		if err := persist("cancel", run.ConversationID, []string{id}, input.ReplyID); err != nil {
 			failed := updated
 			failed.Messages = append([]writing.Message(nil), updated.Messages...)
 			failed.Messages[index].Kind = "error"
@@ -1493,7 +1587,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				run.Status, run.Phase, run.Result = "failed", "failed", "停止状态保存失败，请刷新查看。"
 				runs[id] = run
 			}
-			if retryErr := save(runs, nextID); retryErr != nil {
+			if retryErr := persist("cancel_error", run.ConversationID, []string{id}, input.ReplyID); retryErr != nil {
 				log.Printf("保存停止失败状态失败: %v", retryErr)
 			}
 			stream.ended, stream.phase = true, "failed"
@@ -1607,7 +1701,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		updated.OutlineVersion++
 		runs[id] = updated
 		finishReply(updated.ConversationID, updated.ReplyMessageID, updated)
-		if err := save(runs, nextID); err != nil {
+		if err := persist("outline_result", updated.ConversationID, []string{id}, updated.ReplyMessageID); err != nil {
 			runs[id] = current
 			failAction(run, "保存修订失败，当前版本仍可使用。")
 			log.Printf("保存提纲修订失败: %v", err)
@@ -1660,7 +1754,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		approved.Result = ""
 		runs[id] = approved
 
-		if err := save(runs, nextID); err != nil {
+		if err := persist("draft_start", approved.ConversationID, []string{id}, approved.ReplyMessageID); err != nil {
 			runs[id] = run
 			failAction(approved, "无法保存正文生成状态，请重试。")
 			mu.Unlock()
@@ -1692,7 +1786,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			previousActive := conversations[task.ConversationID].ActiveRunID
 			runs[task.ID] = generated
 			finishReply(task.ConversationID, task.ReplyMessageID, generated)
-			if err := save(runs, nextID); err != nil {
+			if err := persist("draft_result", task.ConversationID, []string{task.ID}, task.ReplyMessageID); err != nil {
 				log.Printf("保存任务失败: %v", err)
 				generated = task
 				generated.Status, generated.Phase, generated.Result = "failed", "failed", "正文保存失败，请重试。"
@@ -1701,7 +1795,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				c := conversations[task.ConversationID]
 				c.ActiveRunID = previousActive
 				conversations[task.ConversationID] = c
-				if err := save(runs, nextID); err != nil {
+				if err := persist("draft_result_error", task.ConversationID, []string{task.ID}, task.ReplyMessageID); err != nil {
 					log.Printf("保存失败状态失败: %v", err)
 				}
 			}

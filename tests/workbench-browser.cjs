@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright');
 const root=path.join(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-const output=path.join(root,'docs','screenshots','stage-d'),origin='https://quillwrite.test';
+const output=process.env.QUILLWRITE_TEST_ARTIFACTS||path.join(root,'docs','screenshots','stage-d'),origin='https://quillwrite.test';
 const prose='关于明日停水的通知\n\n各位业主，因供水管道检修，明日上午九时至十一时将暂停供水。请提前做好储水准备。\n\n给大家带来的不便，敬请谅解。';
 async function main(){
   fs.mkdirSync(output,{recursive:true});
