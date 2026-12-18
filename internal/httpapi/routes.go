@@ -371,6 +371,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 	mux.HandleFunc("GET /favicon.svg", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "favicon.svg")
 	})
+	mux.HandleFunc("GET /assets/landscape.png", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "assets/landscape.png")
+	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		// id := r.URL.Query().Get("id")
 		fmt.Fprintf(w, "hi!")
@@ -420,7 +423,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			userMessageID, replyID = accepted.UserID, accepted.ReplyID
 			mu.Lock()
 			before := conversations[input.ConversationID]
-			if !input.NewTask && before.MemorySettings().Enabled {
+			if input.TargetRunID != "" || (!input.NewTask && before.MemorySettings().Enabled) {
 				promptContext = writing.ContextFor(before, runs, true)
 				active, hasActive = writing.ActiveRun(before, runs)
 			}
@@ -597,6 +600,10 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			accepted.Latency.web(webAllowed)
 			requestWebEnabled = webAllowed
+			if input.TargetRunID != "" && hasActive && active.ID == input.TargetRunID {
+				effective := active.Requirements() + "\n本轮修改：" + input.Topic
+				unified = &model.Understanding{Action: "revise_draft", Intent: active.Intent, EffectiveRequest: effective}
+			}
 			// Explicit new writing with no active task, attachments or web
 			// access can use the existing deterministic intent rule.
 			if !webAllowed && !hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
@@ -830,11 +837,21 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		if accepted != nil {
 			run.RequestHash = runs[id].RequestHash
+			run.RequestInput = runs[id].RequestInput
 			run.Phase = "preparing"
 		}
 
 		if intent == "create" {
 			run.Genre, run.TargetWords, run.WritingMode = intentrules.CreateOptions(classificationInput)
+			if followup.Action == "" || followup.Action == "new_task" {
+				mode, err := intentrules.ResolveWritingMode(input.Topic, input.RequestedWritingMode, run.WritingMode)
+				if err != nil {
+					mu.Unlock()
+					reject(err.Error(), 422)
+					return
+				}
+				run.WritingMode = mode
+			}
 		}
 		if followup.Action == "revise_outline" || followup.Action == "revise_draft" || followup.Action == "approve" {
 			// Each edit is a new run/version. Prior requirements and documents stay
@@ -1112,6 +1129,20 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "请求格式无效。", 400)
 			return
 		}
+		if input.RequestedWritingMode != "" && input.RequestedWritingMode != "direct" && input.RequestedWritingMode != "outline" {
+			http.Error(w, "写作方式无效，请选择自动、直接写完或先看提纲。", 422)
+			return
+		}
+		if (input.TargetRunID == "") != (input.TargetDocumentVersion == 0) || input.TargetDocumentVersion < 0 ||
+			(input.TargetRunID != "" && input.NewTask) ||
+			(input.TargetRunID != "" && input.ClientMessageID == "") {
+			http.Error(w, "请提供有效的稿件和版本。", 422)
+			return
+		}
+		if input.TargetRunID != "" && (strings.TrimSpace(input.Source) != "" || len(input.Materials) > 0) {
+			http.Error(w, "指定稿件修改时请先移除新增原文和附件。", 422)
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		if input.ClientMessageID == "" {
 			processRun(w, r)
@@ -1166,6 +1197,18 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "当前对话仍在处理上一条消息，请稍后发送。", 409)
 			return
 		}
+		if input.TargetRunID != "" {
+			active, ok := writing.ActiveRun(before, runs)
+			version := active.DocumentVersion
+			if version == 0 {
+				version = 1
+			}
+			if !ok || active.ID != input.TargetRunID || active.Status != "completed" || active.Result == "" || version != input.TargetDocumentVersion {
+				mu.Unlock()
+				http.Error(w, "当前稿件或版本已变化，请重新选择。", 409)
+				return
+			}
+		}
 		id := strconv.Itoa(nextID)
 		latency := newRunLatency(started, input.ClientMessageID, id, inputBytes, len(input.Materials))
 		latency.points["accept_lock_wait"] = lockWait.Microseconds()
@@ -1191,6 +1234,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		conversations[c.ID] = c
 		run := writing.Run{ID: id, TaskID: id, OwnerID: owner, ConversationID: c.ID, ReplyMessageID: replyID,
 			Topic: input.Topic, Status: "running", Phase: "accepted", RequestHash: hash, Materials: input.Materials, Source: input.Source}
+		original := input
+		original.ClientMessageID = ""
+		run.RequestInput = &original
 		runs[id] = run
 		latency.mark("accept_save_begin")
 		if err := save(runs, nextID); err != nil {

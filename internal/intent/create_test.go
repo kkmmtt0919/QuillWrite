@@ -24,3 +24,42 @@ func TestCreateOptions(t *testing.T) {
 		t.Errorf("edit request classified as %s", got)
 	}
 }
+
+func TestWritingModeInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		topic, requested, fallback, want string
+		conflict                         bool
+	}{
+		{"写一份请假条", "", "direct", "direct", false},
+		{"直接给我 800 字成稿，不要提纲", "", "outline", "direct", false},
+		{"写一篇200字的文章，先列提纲", "", "direct", "outline", false},
+		{"写一篇介绍如何写提纲的文章", "", "outline", "outline", false},
+		{"写一篇401字的散文", "", "outline", "outline", false},
+		{"写一篇文章，直接写提纲", "", "direct", "outline", false},
+		{"直接给我一份提纲", "", "direct", "outline", false},
+		{"写一篇文章，直接写完，不用列提纲", "outline", "outline", "", true},
+		{"写一篇文章，先列提纲，直接写完", "", "outline", "", true},
+		{"写一篇文章", "direct", "outline", "direct", false},
+		{"写一篇文章", "invalid", "outline", "", true},
+	} {
+		got, err := ResolveWritingMode(tc.topic, tc.requested, tc.fallback)
+		if got != tc.want || (err != nil) != tc.conflict {
+			t.Errorf("%q (%s): got %q, %v", tc.topic, tc.requested, got, err)
+		}
+	}
+}
+
+func TestShortWritingRequests(t *testing.T) {
+	for _, tc := range []struct{ topic, want string }{
+		{"明天请假，帮我写个请假条。", "create"},
+		{"直接给我 800 字正文，不要提纲。", "create"},
+		{"写 200 字，先列提纲。", "create"},
+		{"帮我把这句话改得礼貌些。", "rewrite"},
+		{"润色这篇文章，不要提纲。", "rewrite"},
+		{"如何写请假条？", "unclear"},
+	} {
+		if got := detectIntent(tc.topic); got != tc.want {
+			t.Errorf("%q: got %s, want %s", tc.topic, got, tc.want)
+		}
+	}
+}

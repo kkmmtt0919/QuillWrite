@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"writing-workbench/internal/materials"
 	"writing-workbench/internal/writing"
@@ -69,13 +70,18 @@ func parseMaterialUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "本次提取的文字体积超过8 MiB，请减少材料。", http.StatusRequestEntityTooLarge)
 			return
 		}
-		if err := writing.ValidateMaterialSize("", parsed); err != nil {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
 	}
 	if len(parsed) == 0 {
 		http.Error(w, "请选择TXT或DOCX文件。", 422)
+		return
+	}
+	count := 0
+	for _, material := range parsed {
+		count += writing.MaterialCharacters(material.Text)
+	}
+	w.Header().Set("X-Material-Characters", strconv.Itoa(count))
+	if err := writing.ValidateMaterialSize("", parsed); err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

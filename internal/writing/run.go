@@ -20,6 +20,7 @@ type Run struct {
 	ReplyMessageID   string                `json:"reply_message_id,omitempty"`
 	RequestHash      string                `json:"request_hash,omitempty"`
 	RetryInput       *CreateRunInput       `json:"retry_input,omitempty"`
+	RequestInput     *CreateRunInput       `json:"request_input,omitempty"`
 	Phase            string                `json:"phase,omitempty"`
 	Status           string                `json:"status"`
 	Result           string                `json:"result"`
@@ -46,10 +47,13 @@ type OutlineHistoryEntry struct {
 }
 
 type CreateRunInput struct {
-	ClientMessageID string     `json:"client_message_id,omitempty"`
-	NewTask         bool       `json:"new_task,omitempty"`
-	ConversationID  string     `json:"conversation_id,omitempty"`
-	Topic           string     `json:"topic"`
-	Source          string     `json:"source"`
-	Materials       []Material `json:"materials,omitempty"`
+	ClientMessageID       string     `json:"client_message_id,omitempty"`
+	NewTask               bool       `json:"new_task,omitempty"`
+	RequestedWritingMode  string     `json:"requested_writing_mode,omitempty"`
+	TargetRunID           string     `json:"target_run_id,omitempty"`
+	TargetDocumentVersion int        `json:"target_document_version,omitempty"`
+	ConversationID        string     `json:"conversation_id,omitempty"`
+	Topic                 string     `json:"topic"`
+	Source                string     `json:"source"`
+	Materials             []Material `json:"materials,omitempty"`
 }
