@@ -31,6 +31,7 @@ type controlledGeneration struct {
 func TestCancelStopsSearch(t *testing.T) {
 	t.Setenv("MOONSHOT_API_KEY", "test-only")
 	searchStarted, searchStopped := make(chan struct{}), make(chan struct{})
+	var searchStartedOnce, searchStoppedOnce sync.Once
 	modelClient := &http.Client{Transport: streamTransport(func(r *http.Request) (*http.Response, error) {
 		var body strings.Builder
 		streamChunk(&body, `{"action":"chat","intent":"chat","need_search":true,"recent":true,"queries":["最近事件"]}`+"\n")
@@ -40,9 +41,9 @@ func TestCancelStopsSearch(t *testing.T) {
 	web := webresearch.NewClient("")
 	web.DeepSeekAPIKey = "test-only"
 	web.HTTP = &http.Client{Transport: streamTransport(func(r *http.Request) (*http.Response, error) {
-		close(searchStarted)
+		searchStartedOnce.Do(func() { close(searchStarted) })
 		<-r.Context().Done()
-		close(searchStopped)
+		searchStoppedOnce.Do(func() { close(searchStopped) })
 		return nil, r.Context().Err()
 	})}
 	h := NewConversationHandler(map[string]writing.Run{}, 1, map[string]writing.Conversation{"c1": {ID: "c1", OwnerID: "alice"}}, 2,

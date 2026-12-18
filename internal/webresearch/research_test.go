@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -85,15 +86,15 @@ func TestSearchAndBudgetKeepOnlyRealWebCandidates(t *testing.T) {
 }
 
 func TestResearchNeverExceedsFiveSearchCalls(t *testing.T) {
-	count, fallbackCount := 0, 0
+	var count, fallbackCount atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/rss" {
-			fallbackCount++
+			fallbackCount.Add(1)
 			w.Header().Set("Content-Type", "application/rss+xml")
 			w.Write([]byte(`<rss><channel></channel></rss>`))
 			return
 		}
-		count++
+		count.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"results":[]}`))
 	}))
@@ -101,8 +102,8 @@ func TestResearchNeverExceedsFiveSearchCalls(t *testing.T) {
 	client := NewClient(provider.URL)
 	client.bingRSSURL = provider.URL + "/rss"
 	result := client.Research(context.Background(), "电影", Plan{NeedSearch: true, Queries: []string{"a", "b", "c", "d", "e", "f"}})
-	if count != 5 || fallbackCount != 5 || result.SearchCount != 5 || result.Status != "empty" {
-		t.Fatalf("budget not enforced: calls=%d, fallback calls=%d, session=%+v", count, fallbackCount, result)
+	if count.Load() != 5 || fallbackCount.Load() != 5 || result.SearchCount != 5 || result.Status != "empty" {
+		t.Fatalf("budget not enforced: calls=%d, fallback calls=%d, session=%+v", count.Load(), fallbackCount.Load(), result)
 	}
 }
 

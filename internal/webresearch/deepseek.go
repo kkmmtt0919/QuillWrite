@@ -15,6 +15,9 @@ import (
 const deepSeekToolsURL = "https://api.deepseek.com/v1/tools"
 
 func (c *Client) deepSeekRequest(ctx context.Context, path string, input any, output any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	base := c.deepSeekBaseURL
 	if base == "" {
 		base = deepSeekToolsURL
@@ -35,7 +38,7 @@ func (c *Client) deepSeekRequest(ctx context.Context, path string, input any, ou
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("DeepSeek %s 返回 HTTP %d", path, response.StatusCode)
+		return &providerStatusError{Provider: "DeepSeek " + path, Status: response.StatusCode}
 	}
 	return json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(output)
 }

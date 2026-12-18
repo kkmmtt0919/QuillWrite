@@ -40,7 +40,7 @@ func (c *Client) searchBingRSS(ctx context.Context, query string, limit int) ([]
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Bing RSS 返回 HTTP %d", response.StatusCode)
+		return nil, &providerStatusError{Provider: "Bing RSS", Status: response.StatusCode}
 	}
 	var feed struct {
 		Channel struct {

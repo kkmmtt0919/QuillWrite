@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 
 	"strings"
 
@@ -97,7 +98,22 @@ func main() {
 func newWebClient() *webresearch.Client {
 	client := webresearch.NewClient(configValue("SEARXNG_BASE_URL"))
 	client.DeepSeekAPIKey = configValue("DEEPSEEK_API_KEY")
+	client.QueryConcurrency = researchConcurrency("QUILLWRITE_SEARCH_CONCURRENCY", 2, 2)
+	client.ReadConcurrency = researchConcurrency("QUILLWRITE_READ_CONCURRENCY", 3, 3)
 	return client
+}
+
+func researchConcurrency(name string, fallback, maximum int) int {
+	value := configValue(name)
+	if value == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 || n > maximum {
+		log.Printf("%s 设置无效，使用串行", name)
+		return 1
+	}
+	return n
 }
 
 // configValue follows the same local .env convention used for MOONSHOT_API_KEY.

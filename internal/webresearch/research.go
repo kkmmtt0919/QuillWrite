@@ -78,15 +78,22 @@ type Client struct {
 	bingRSSURL      string
 	DeepSeekAPIKey  string
 	deepSeekBaseURL string
+	// Concurrency is bounded again at execution time. Set either value to 1 to disable parallelism.
+	QueryConcurrency int
+	ReadConcurrency  int
+	OnTiming         func(ResearchTiming)
 }
 
 func NewClient(baseURL string) *Client {
-	return &Client{BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"), HTTP: &http.Client{Timeout: 8 * time.Second}, bingRSSURL: "https://www.bing.com/search"}
+	return &Client{BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"), HTTP: &http.Client{Timeout: 8 * time.Second}, bingRSSURL: "https://www.bing.com/search", QueryConcurrency: 2, ReadConcurrency: 3}
 }
 
 func (c *Client) Available() bool { return c != nil }
 
 func (c *Client) Search(ctx context.Context, query string, recent bool, limit int) ([]Source, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !c.Available() {
 		return nil, errors.New("联网搜索服务不可用")
 	}
@@ -97,6 +104,12 @@ func (c *Client) Search(ctx context.Context, query string, recent bool, limit in
 		results, err := c.searchSearXNG(ctx, query, recent, limit)
 		if err == nil && len(results) > 0 {
 			return results, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if isRateLimited(err) {
+			return nil, err
 		}
 	}
 	return c.searchBingRSS(ctx, query, limit)
@@ -126,7 +139,7 @@ func (c *Client) searchSearXNG(ctx context.Context, query string, recent bool, l
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("搜索服务返回 HTTP %d", response.StatusCode)
+		return nil, &providerStatusError{Provider: "搜索服务", Status: response.StatusCode}
 	}
 	var payload struct {
 		Results []struct {
@@ -164,7 +177,11 @@ type Progress struct {
 }
 
 // Research searches at most five queries and selects up to five read sources.
-func (c *Client) Research(ctx context.Context, question string, plan Plan, updates ...func(Progress)) Session {
+func (c *Client) Research(ctx context.Context, question string, plan Plan, updates ...func(Progress)) (result Session) {
+	started := time.Now()
+	defer func() {
+		c.timing("total", 0, time.Since(started), result.CandidateCount, result.Status == "failed" || result.Status == "cancelled")
+	}()
 	report := func(stage string, candidates, read int) {
 		for _, update := range updates {
 			if update != nil {
@@ -182,43 +199,14 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, updat
 	if len(queries) > 5 {
 		queries = queries[:5]
 	}
-	result := Session{Status: "empty"}
+	result = Session{Status: "empty"}
 	if c.DeepSeekAPIKey != "" {
 		result.Provider = "deepseek"
 	}
-	seen := map[string]bool{}
-	for i, query := range queries {
-		if ctx.Err() != nil {
-			break
-		}
-		if len(result.Sources) >= 20 {
-			break
-		}
-		if i >= 3 && len(result.Sources) >= 6 {
-			break
-		}
-		result.Queries = append(result.Queries, query)
-		result.SearchCount++
-		candidates, err := c.Search(ctx, query, plan.Recent, 8)
-		if err != nil {
-			result.Message = "搜索请求失败：" + err.Error()
-			continue
-		}
-		for _, item := range candidates {
-			if len(result.Sources) >= 20 {
-				break
-			}
-			key := strings.TrimSuffix(item.URL, "/")
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			item.Query = query
-			item.RecentConfirmed = isRecent(item.PublishedAt, plan.Recent)
-			score(&item, question, plan.Recent)
-			result.Sources = append(result.Sources, item)
-		}
-		report("searching", len(result.Sources), 0)
+	c.searchCandidates(ctx, queries, question, plan.Recent, &result, report)
+	if ctx.Err() != nil {
+		result.Status, result.Message = "cancelled", "检索已停止或超过时限。"
+		return result
 	}
 	if len(result.Sources) == 0 {
 		if result.Message != "" {
@@ -229,57 +217,22 @@ func (c *Client) Research(ctx context.Context, question string, plan Plan, updat
 		return result
 	}
 	result.CandidateCount = len(result.Sources)
+	rankStarted := time.Now()
 	sort.SliceStable(result.Sources, func(i, j int) bool { return result.Sources[i].RankScore > result.Sources[j].RankScore })
-	readCount, attempts := 0, 0
-	report("reading", len(result.Sources), readCount)
-	for i := 0; i < len(result.Sources) && attempts < 8 && readCount < 5; i++ {
-		if result.Sources[i].RelevanceScore < 0.2 || ctx.Err() != nil {
-			continue
-		}
-		attempts++
-		if result.Sources[i].ReadStatus == "read" {
-			readCount++
-			report("reading", len(result.Sources), readCount)
-			continue
-		}
-		var article articleText
-		var err error
-		if c.DeepSeekAPIKey != "" {
-			article, err = c.fetchDeepSeek(ctx, result.Sources[i].URL, result.Sources[i].Query)
-		} else {
-			article, err = readArticle(ctx, result.Sources[i].URL, result.Sources[i].Query)
-		}
-		if err != nil {
-			result.Sources[i].ReadStatus = "unavailable"
-			continue
-		}
-		item := &result.Sources[i]
-		item.ReadStatus = "read"
-		readCount++
-		if article.URL != "" {
-			item.URL = article.URL
-			if parsed, err := url.Parse(article.URL); err == nil {
-				item.Domain = strings.ToLower(parsed.Hostname())
-			}
-		}
-		if article.Title != "" {
-			item.Title = article.Title
-		}
-		item.Excerpt = article.Excerpt
-		if article.PublishedAt != "" {
-			item.PublishedAt = article.PublishedAt
-		}
-		item.RecentConfirmed = isRecent(item.PublishedAt, plan.Recent)
-		item.RetrievedAt = time.Now().UTC().Format(time.RFC3339)
-		score(item, question, plan.Recent)
-		report("reading", len(result.Sources), readCount)
+	c.timing("rank", 0, time.Since(rankStarted), len(result.Sources), false)
+	checked := c.readCandidates(ctx, &result, question, plan.Recent, report)
+	if ctx.Err() != nil {
+		result.Status, result.Message = "cancelled", "检索已停止或超过时限。"
+		return result
 	}
-	report("reading", len(result.Sources), readCount)
+	rankStarted = time.Now()
 	sort.SliceStable(result.Sources, func(i, j int) bool { return result.Sources[i].RankScore > result.Sources[j].RankScore })
+	c.timing("rank", 1, time.Since(rankStarted), len(result.Sources), false)
+	result.Sources = uniqueFinalSources(result.Sources)
 	used := 0
 	for i := range result.Sources {
 		item := &result.Sources[i]
-		if item.ReadStatus != "read" || len([]rune(strings.TrimSpace(item.Excerpt))) < 120 || item.RelevanceScore < 0.2 || used >= 5 {
+		if !checked[strings.TrimSuffix(item.URL, "/")] || item.ReadStatus != "read" || len([]rune(strings.TrimSpace(item.Excerpt))) < 120 || item.RelevanceScore < 0.2 || used >= 5 {
 			continue
 		}
 		used++
@@ -403,8 +356,20 @@ func publicURL(raw string) (*url.URL, error) {
 	if err != nil || parsed == nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return nil, errors.New("网页地址无效")
 	}
-	if ip := net.ParseIP(parsed.Hostname()); ip != nil && (!ip.IsGlobalUnicast() || ip.IsPrivate()) || strings.EqualFold(parsed.Hostname(), "localhost") {
+	hostname := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	if ip := net.ParseIP(hostname); ip != nil && (!ip.IsGlobalUnicast() || ip.IsPrivate()) || hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") || strings.HasSuffix(hostname, ".local") {
 		return nil, errors.New("不允许读取本地地址")
+	}
+	host, port := hostname, parsed.Port()
+	if (parsed.Scheme == "http" && port == "80") || (parsed.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		parsed.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		parsed.Host = "[" + host + "]"
+	} else {
+		parsed.Host = host
 	}
 	parsed.Fragment = ""
 	query := parsed.Query()
@@ -571,6 +536,9 @@ func readArticle(ctx context.Context, rawURL, question string) (articleText, err
 		return articleText{}, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		return articleText{}, &providerStatusError{Provider: "网页", Status: response.StatusCode}
+	}
 	if response.StatusCode != http.StatusOK || !strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "html") {
 		return articleText{}, errors.New("网页不是可读取的 HTML 文章")
 	}

@@ -1007,6 +1007,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		work := func(task writing.Run, referenceText string) {
 			checkpointFailed := false
 			searchStarted := false
+			searchInterrupted := false
 			task.Research = webresearch.Clone(task.Research)
 			if options.webRepo != nil && (task.Intent == "create" || task.Intent == "chat" || task.Action == "revise_outline" || task.Action == "revise_draft") {
 				switch {
@@ -1025,11 +1026,19 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					}
 					var plan webresearch.Plan
 					var planErr error
+					planStarted := time.Now()
+					if accepted != nil {
+						accepted.Latency.mark("plan_begin")
+					}
 					if unified != nil {
 						plan = unified.Plan()
 					} else {
 						plan, planErr = personalizedModel.WithContext(promptContext).PlanResearch(planRequest, task.Intent)
 					}
+					if accepted != nil {
+						accepted.Latency.mark("plan_end")
+					}
+					log.Printf("research_timing stage=plan elapsed=%s failed=%t", time.Since(planStarted), planErr != nil)
 					if planErr != nil {
 						if task.Research == nil {
 							task.Research = &webresearch.Session{Status: "failed", Message: "检索规划失败；本轮未检索网页。"}
@@ -1077,6 +1086,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 								mu.Unlock()
 							}
 						})
+						searchInterrupted = result.Status == "cancelled"
 						if accepted != nil {
 							accepted.Latency.search(result.SearchCount)
 							accepted.Latency.mark("search_end")
@@ -1121,7 +1131,10 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			generationStarted := time.Now()
 			var generated writing.Run
-			if checkpointFailed {
+			if searchInterrupted {
+				generated = task
+				generated.Status, generated.Result = "failed", "检索已停止或超时，请重试。"
+			} else if checkpointFailed {
 				generated = task
 				generated.Status, generated.Result = "failed", "检索状态保存失败，请重试。"
 			} else if unified != nil && unified.MaterialAnswer {
@@ -1148,6 +1161,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				generated.Result = "本次未取得可引用的网页原文，无法确认最新信息。请稍后重试或提供资料。"
 			} else {
 				generated = writing.GenerateInitial(task, referenceText, runner)
+			}
+			if task.Research != nil {
+				log.Printf("research_timing stage=generation elapsed=%s failed=%t", time.Since(generationStarted), generated.Status == "failed")
 			}
 			if accepted != nil {
 				generated.Phase = "done"
