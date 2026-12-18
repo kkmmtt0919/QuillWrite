@@ -1,0 +1,81 @@
+package httpapi
+
+import (
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"writing-workbench/internal/auth"
+	"writing-workbench/internal/model"
+	"writing-workbench/internal/store"
+	"writing-workbench/internal/writing"
+)
+
+type rollbackTransport struct{}
+
+func (rollbackTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode:200, Header:make(http.Header),
+		Body:io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"旧版回复"}}]}`))}, nil
+}
+
+func TestDeliveryRollbackProbe(t *testing.T) {
+	path := os.Getenv("QUILLWRITE_ROLLBACK_DB")
+	if path == "" { t.Fatal("temporary database path required") }
+	t.Setenv("MOONSHOT_API_KEY", "test-only")
+	db, err := store.OpenSQLite(path)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	snapshot, err := db.Load()
+	if err != nil { t.Fatal(err) }
+	store.PrepareConversations(&snapshot)
+	if snapshot.Runs["2"].Result != "改稿🙂" || snapshot.Runs["2"].ParentRunID != "1" || snapshot.Conversations["c1"].ActiveRunID != "2" {
+		t.Fatal("old server cannot read the new document")
+	}
+	h := NewConversationHandler(snapshot.Runs, snapshot.NextID, snapshot.Conversations, snapshot.NextConversationID,
+		model.Moonshot{}.WithHTTPClient(&http.Client{Transport:rollbackTransport{}}),
+		func(r map[string]writing.Run, n int, c map[string]writing.Conversation, nc int) error {
+			return db.Save(store.RunSnapshot{Runs:r, NextID:n, Conversations:c, NextConversationID:nc})
+		}/*SAVE_OPTION*/)
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r = r.WithContext(auth.WithUser(r.Context(), auth.User{ID:"alice"}))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("GET", "/api/conversations/c1", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "改稿🙂") {
+		t.Fatal("legacy read", w.Code, w.Body)
+	}
+	w := request("POST", "/api/runs", `{"conversation_id":"c1","topic":"你好","new_task":true}`)
+	if w.Code != 201 { t.Fatal("legacy submit", w.Code, w.Body) }
+	deadline := time.Now().Add(3*time.Second)
+	for {
+		loaded, err := db.Load()
+		if err != nil { t.Fatal(err) }
+		if loaded.Runs["3"].Status == "completed" {
+			if loaded.Runs["3"].Result != "旧版回复" || loaded.Runs["1"].Result != "原稿🙂" ||
+				loaded.Runs["2"].Result != "改稿🙂" || loaded.Conversations["c1"].ActiveRunID != "2" {
+				t.Fatal("legacy save lost document content")
+			}
+			break
+		}
+		if time.Now().After(deadline) { t.Fatal("legacy write did not finish") }
+		time.Sleep(5*time.Millisecond)
+	}
+	// Older full-snapshot saves cannot preserve fields unknown to that binary.
+	sqlDB, err := sql.Open("sqlite", path)
+	if err != nil { t.Fatal(err) }
+	defer sqlDB.Close()
+	var payload string
+	if err := sqlDB.QueryRow("SELECT payload FROM runs WHERE id='2'").Scan(&payload); err != nil { t.Fatal(err) }
+	retained := strings.Contains(payload, `"document_change"`)
+	t.Logf("legacy save retained document_change=%t", retained)
+	if os.Getenv("QUILLWRITE_EXPECT_METADATA") == "1" && !retained {
+		t.Fatal("incremental rollback lost document metadata")
+	}
+}
