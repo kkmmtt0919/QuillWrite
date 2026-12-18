@@ -1102,6 +1102,13 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
 .document-menu summary{cursor:pointer;padding:6px 10px;color:var(--ink-green);list-style:none;}
 .document-menu[open]{border:1px solid var(--border);border-radius:10px;background:var(--card-inner);}
 .document-menu button{display:block;}
+.selection-toolbar{position:fixed;z-index:20;display:flex;flex-wrap:wrap;gap:4px;padding:6px;background:var(--paper);border:1px solid var(--border);border-radius:14px;box-shadow:0 5px 20px rgba(69,65,55,.18);}
+.selection-toolbar[hidden]{display:none;}
+.selection-toolbar button{font:inherit;font-size:14px;color:var(--ink-green);background:var(--card-inner);border:1px solid var(--border);border-radius:20px;padding:6px 11px;cursor:pointer;min-height:36px;}
+.document-dialog{width:620px;}
+.document-dialog .document-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh;overflow:auto;padding:12px;background:var(--card-inner);border:1px solid var(--border);border-radius:10px;color:var(--ink);line-height:1.8;}
+.document-dialog select{width:100%;margin:8px 0;}
+@media(pointer:coarse){.selection-toolbar{bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);justify-content:center;}.selection-toolbar button{min-height:42px;}}
 @media(max-width:600px){
   .app-shell.sidebar-collapsed .chat-page>.main-head{padding-left:16px;}
   .app-shell:has(.chat-page.is-empty){padding-bottom:0;}
@@ -1296,6 +1303,26 @@ body{font-size:calc(18px + var(--ui-font-step,0px));}
   <button id="conversation-rename" class="menu-item" type="button" role="menuitem">重命名</button>
   <button id="conversation-delete" class="menu-item delete-action" type="button" role="menuitem">删除</button>
 </div>
+<div id="selection-toolbar" class="selection-toolbar" role="toolbar" aria-label="修改选中文字" hidden>
+  <button type="button" data-edit-action="polish">润色这段</button>
+  <button type="button" data-edit-action="shorten">缩短</button>
+  <button type="button" data-edit-action="expand">扩写</button>
+  <button type="button" data-edit-action="rephrase">换种说法</button>
+</div>
+<dialog id="selection-dialog" class="conversation-dialog document-dialog" aria-labelledby="selection-title">
+  <h2 id="selection-title">修改选段</h2>
+  <p>原文</p><div id="selection-original" class="document-text"></div>
+  <p>修改建议</p><div id="selection-suggestion" class="document-text" role="status"></div>
+  <p id="selection-error" class="dialog-error" role="alert"></p>
+  <div class="actions"><button id="selection-cancel" class="btn btn-outline" type="button">取消</button><button id="selection-accept" class="btn btn-solid" type="button" disabled>接受修改</button></div>
+</dialog>
+<dialog id="version-dialog" class="conversation-dialog document-dialog" aria-labelledby="version-title">
+  <h2 id="version-title">稿件版本</h2>
+  <label for="version-choice">查看版本</label><select id="version-choice" class="form-input"></select>
+  <div id="version-text" class="document-text"></div>
+  <p id="version-error" class="dialog-error" role="alert"></p>
+  <div class="actions"><button id="version-close" class="btn btn-outline" type="button">关闭</button><button id="version-restore" class="btn btn-solid" type="button" disabled>恢复此版</button></div>
+</dialog>
 <dialog id="conversation-dialog" class="conversation-dialog" aria-labelledby="conversation-dialog-title" aria-describedby="conversation-dialog-description">
   <form id="conversation-action-form">
     <h2 id="conversation-dialog-title">重命名对话</h2>
@@ -1952,6 +1979,7 @@ byId('conversation-dialog').addEventListener('cancel',event=>{if(conversationAct
 byId('conversation-dialog').addEventListener('close',()=>{conversationAction=null;restoreConversationActionFocus();});
 function resetDeletedConversation(id){
     if(conversationID!==id)return;
+    closeDocumentDialogs();
     clearTimeout(timer);viewEpoch++;conversationID=null;current=null;selectedRunID=null;replyTarget=null;
     restoredMaterials=[];retainedFiles=[];materialRevision++;parsedMaterials=null;resetQuickState();
     failures=0;renderedSidebar='';openAtEnd=true;latestSidebarRunID=null;activeCitation=null;
@@ -2145,6 +2173,7 @@ function showWorkspace() {
     focusMobileChat();
 }
 function clearPrivateView() {
+    closeDocumentDialogs();
     closeReplyStreams();localSend=null;posting=false;
     restoredMaterials=[];retainedFiles=[];materialRevision++;parsedMaterials=null;resetQuickState();
     referenceOverrides.clear();referencesCollapsed=true;latestSidebarRunID=null;
@@ -2575,6 +2604,8 @@ function createMessageNode(message,view){
         const run = view.runs[message.run_id];
         fieldset.setAttribute('aria-label',message.role==='user'?'用户消息':'助手消息');
         const content = document.createElement('div'); content.className = 'draft-body preserve'; content.dataset.messageContent = '';
+        if(message.role==='assistant'&&message.kind==='reply'&&run?.status==='completed'&&run.intent!=='chat'&&message.id===run.reply_message_id)
+            content.dataset.documentRunId=run.id;
         if (message.role === 'assistant' && message.kind === 'pending') {
             const live=liveReplies.get(message.run_id);
             content.textContent = live?.text || (live?pendingLabel(live,run):run ? taskState(run) : message.content);
@@ -2685,6 +2716,7 @@ function createMessageNode(message,view){
                     }
                     if(run.parent_run_id){
                         addButton(menu,'查看上一版',()=>{menu.open=false;viewPreviousDocument(run.parent_run_id);});
+                        addButton(menu,'版本记录',()=>{menu.open=false;openDocumentVersions(run);});
                     }
                     actions.append(menu);
                 }
@@ -2875,6 +2907,7 @@ async function loadConversation(epoch = viewEpoch,reconnect=false) {
 }
 
 async function openConversation(id) {
+    closeDocumentDialogs();
     closeReplyStreams();localSend=null;posting=false;
     restoredMaterials=[];cancelledRetries.clear();retainedFiles=[];materialRevision++;parsedMaterials=null;resetQuickState();
     clearConversationTimer(); viewEpoch++; conversationLoadSeq++; failures=0; conversationID=id; current=null;
@@ -2998,6 +3031,138 @@ function documentTitle(run){
     const chars=Array.from(title.replace(/^#+\s*/,'').trim());
     return chars.slice(0,24).join('')+(chars.length>24?'…':'');
 }
+let selectedDocumentRange=null,selectionSession=null,versionSession=null;
+const selectionToolbar=byId('selection-toolbar'),selectionDialog=byId('selection-dialog'),versionDialog=byId('version-dialog');
+function closeDocumentDialogs(){
+    selectedDocumentRange=null;selectionToolbar.hidden=true;
+    selectionSession?.controller.abort();selectionSession=null;versionSession=null;
+    if(selectionDialog.open)selectionDialog.close();
+    if(versionDialog.open)versionDialog.close();
+}
+function captureDocumentSelection(){
+    if(selectionDialog.open||versionDialog.open||posting||isPending()){selectionToolbar.hidden=true;return;}
+    const selection=window.getSelection();
+    if(!selection||selection.isCollapsed||selection.rangeCount!==1){
+        if(!selectionToolbar.contains(document.activeElement)){selectionToolbar.hidden=true;selectedDocumentRange=null;}
+        return;
+    }
+    const range=selection.getRangeAt(0);
+    const element=node=>node.nodeType===Node.ELEMENT_NODE?node:node.parentElement;
+    const body=element(range.startContainer)?.closest('[data-document-run-id]');
+    if(!body||!body.contains(range.endContainer)){selectionToolbar.hidden=true;selectedDocumentRange=null;return;}
+    const run=current?.runs[body.dataset.documentRunId];
+    if(!run||current.conversation.active_run_id!==run.id||run.status!=='completed'||body.textContent!==run.result){
+        selectionToolbar.hidden=true;selectedDocumentRange=null;return;
+    }
+    const prefix=range.cloneRange();prefix.selectNodeContents(body);prefix.setEnd(range.startContainer,range.startOffset);
+    const text=range.toString(),start=Array.from(prefix.toString()).length,end=start+Array.from(text).length;
+    if(!text.trim()||end-start>4000||Array.from(run.result).slice(start,end).join('')!==text){
+        selectionToolbar.hidden=true;selectedDocumentRange=null;return;
+    }
+    selectedDocumentRange={conversation:conversationID,epoch:viewEpoch,base_run_id:run.id,document_version:run.document_version||1,
+        selection:{start,end,text}};
+    selectionToolbar.hidden=false;
+    if(!matchMedia('(pointer:coarse)').matches){
+        const rect=range.getBoundingClientRect(),width=selectionToolbar.offsetWidth,height=selectionToolbar.offsetHeight;
+        selectionToolbar.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.left+(rect.width-width)/2))+'px';
+        selectionToolbar.style.top=Math.max(8,rect.top-height-8)+'px';
+    }
+}
+document.addEventListener('selectionchange',captureDocumentSelection);
+selectionToolbar.addEventListener('pointerdown',event=>event.preventDefault());
+async function suggestSelection(action){
+    const snapshot=selectedDocumentRange;
+    if(!snapshot||snapshot.epoch!==viewEpoch)return;
+    selectedDocumentRange=null;selectionToolbar.hidden=true;
+    const session={...snapshot,controller:new AbortController(),preview:null,saving:false};
+    selectionSession=session;
+    byId('selection-original').textContent=snapshot.selection.text;
+    byId('selection-suggestion').textContent='正在生成建议…';
+    byId('selection-error').textContent='';byId('selection-accept').disabled=true;
+    byId('selection-cancel').disabled=false;selectionDialog.showModal();
+    try{
+        const response=await apiFetch('/api/conversations/'+encodeURIComponent(snapshot.conversation)+'/document-edits/preview',{
+            method:'POST',headers:{'Content-Type':'application/json'},signal:session.controller.signal,
+            body:JSON.stringify({base_run_id:snapshot.base_run_id,document_version:snapshot.document_version,selection:snapshot.selection,action})});
+        if(!response.ok)throw new Error(await response.text());
+        const result=await response.json();
+        if(selectionSession!==session||viewEpoch!==snapshot.epoch)return;
+        session.preview=result.preview_id;
+        byId('selection-suggestion').textContent=result.replacement;byId('selection-accept').disabled=false;
+    }catch(error){
+        if(selectionSession!==session)return;
+        byId('selection-suggestion').textContent='未生成建议。';
+        byId('selection-error').textContent=error.message||'生成失败，请重新选取。';
+    }
+}
+for(const button of selectionToolbar.querySelectorAll('button'))button.addEventListener('click',()=>suggestSelection(button.dataset.editAction));
+byId('selection-cancel').addEventListener('click',()=>{if(!selectionSession?.saving)closeDocumentDialogs();});
+selectionDialog.addEventListener('cancel',event=>{event.preventDefault();if(!selectionSession?.saving)closeDocumentDialogs();});
+byId('selection-accept').addEventListener('click',async()=>{
+    const session=selectionSession;if(!session?.preview||session.saving)return;
+    session.saving=true;byId('selection-accept').disabled=true;byId('selection-cancel').disabled=true;
+    byId('selection-error').textContent='';
+    try{
+        const response=await apiFetch('/api/conversations/'+encodeURIComponent(session.conversation)+'/document-edits/accept',{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({preview_id:session.preview})});
+        if(!response.ok){
+            const error=new Error(await response.text());error.responseReceived=true;throw error;
+        }
+        if(selectionSession!==session||viewEpoch!==session.epoch)return;
+        closeDocumentDialogs();openAtEnd=true;await loadConversation(session.epoch);await refreshList();
+    }catch(error){
+        if(selectionSession!==session)return;
+        byId('selection-error').textContent=error.responseReceived?error.message:'保存状态未确认，请再次接受以查询同一次操作。';
+        session.saving=false;byId('selection-accept').disabled=false;byId('selection-cancel').disabled=false;
+    }
+});
+function openDocumentVersions(run){
+    if(posting||isPending()||!current||current.conversation.active_run_id!==run.id)return;
+    const versions=[];const seen=new Set();
+    for(let r=run;r&&!seen.has(r.id);r=current.runs[r.parent_run_id]){
+        seen.add(r.id);if(r.status==='completed'&&r.intent!=='chat'&&r.result)versions.push(r);
+    }
+    versionSession={conversation:conversationID,epoch:viewEpoch,base:run,versions,operations:new Map(),saving:false};
+    const choice=byId('version-choice');choice.replaceChildren();
+    for(const version of versions){
+        const option=document.createElement('option');option.value=version.id;
+        option.textContent='版本 '+(version.document_version||1)+(version.id===run.id?' · 当前':'');choice.append(option);
+    }
+    byId('version-error').textContent='';showDocumentVersion();versionDialog.showModal();
+}
+function showDocumentVersion(){
+    const session=versionSession,version=session?.versions.find(r=>r.id===byId('version-choice').value);
+    byId('version-text').textContent=version?.result||'';
+    byId('version-restore').disabled=!version||version.id===session.base.id||session.saving;
+    byId('version-error').textContent='';
+}
+byId('version-choice').addEventListener('change',showDocumentVersion);
+byId('version-close').addEventListener('click',()=>{if(!versionSession?.saving)closeDocumentDialogs();});
+versionDialog.addEventListener('cancel',event=>{event.preventDefault();if(!versionSession?.saving)closeDocumentDialogs();});
+byId('version-restore').addEventListener('click',async()=>{
+    const session=versionSession,source=byId('version-choice').value;
+    if(!session||session.saving||source===session.base.id)return;
+    if(!session.operations.has(source))session.operations.set(source,makeClientID());
+    session.saving=true;byId('version-restore').disabled=true;byId('version-close').disabled=true;byId('version-choice').disabled=true;
+    byId('version-error').textContent='';
+    try{
+        const response=await apiFetch('/api/conversations/'+encodeURIComponent(session.conversation)+'/document-edits/restore',{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({base_run_id:session.base.id,document_version:session.base.document_version||1,source_run_id:source,operation_id:session.operations.get(source)})});
+        if(!response.ok){
+            const error=new Error(await response.text());error.responseReceived=true;throw error;
+        }
+        if(versionSession!==session||viewEpoch!==session.epoch)return;
+        closeDocumentDialogs();openAtEnd=true;await loadConversation(session.epoch);await refreshList();
+    }catch(error){
+        if(versionSession!==session)return;
+        byId('version-error').textContent=error.responseReceived?error.message:'恢复状态未确认，请再次尝试同一次操作。';
+    }finally{
+        if(versionSession===session){session.saving=false;byId('version-close').disabled=false;byId('version-choice').disabled=false;
+            byId('version-restore').disabled=byId('version-choice').value===session.base.id;}
+        else{byId('version-close').disabled=false;byId('version-choice').disabled=false;}
+    }
+});
 function prepareRevision(run,request){
     if(posting||isPending()||current?.conversation.active_run_id!==run.id)return;
     if(topicEl.value.trim()||byId('source').value.trim()||byId('materials').files.length||restoredMaterials.length){

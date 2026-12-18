@@ -12,6 +12,10 @@ func CloneConversation(c Conversation) Conversation {
 
 // CloneRun copies all mutable fields without changing source selection flags.
 func CloneRun(r Run) Run {
+	if r.DocumentChange != nil {
+		change := *r.DocumentChange
+		r.DocumentChange = &change
+	}
 	r.OutlineHistory = append([]OutlineHistoryEntry(nil), r.OutlineHistory...)
 	r.Materials = append([]Material(nil), r.Materials...)
 	r.Evidence = append([]EvidenceParagraph(nil), r.Evidence...)

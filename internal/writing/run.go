@@ -8,6 +8,7 @@ type Material struct {
 }
 
 type Run struct {
+	DocumentChange   *DocumentChange       `json:"document_change,omitempty"`
 	TaskID           string                `json:"task_id,omitempty"`
 	ParentRunID      string                `json:"parent_run_id,omitempty"`
 	OriginalRequest  string                `json:"original_request,omitempty"`
@@ -39,6 +40,16 @@ type Run struct {
 	Evidence         []EvidenceParagraph   `json:"evidence,omitempty"`
 	CitationWarnings []string              `json:"citation_warnings,omitempty"`
 	Research         *webresearch.Session  `json:"research,omitempty"`
+}
+
+// DocumentChange records an accepted selection edit or a restored version.
+type DocumentChange struct {
+	Kind        string `json:"kind"`
+	OperationID string `json:"operation_id"`
+	RequestHash string `json:"request_hash"`
+	SourceRunID string `json:"source_run_id"`
+	Start       int    `json:"start,omitempty"`
+	End         int    `json:"end,omitempty"`
 }
 
 type OutlineHistoryEntry struct {

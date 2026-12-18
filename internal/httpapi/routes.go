@@ -195,6 +195,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			log.Printf("保存操作失败状态: %v", err)
 		}
 	}
+	registerDocumentEdits(mux, &mu, runs, conversations, &nextID, moonshot, conversationBusy, appendMessage, finishReply, persist)
 	mux.HandleFunc("GET /api/conversations", func(w http.ResponseWriter, r *http.Request) {
 		query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		mu.Lock()
