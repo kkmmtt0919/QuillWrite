@@ -13,6 +13,7 @@ type EvidenceParagraph struct {
 	Name         string `json:"name"`
 	Text         string `json:"text"`
 	MaterialKind string `json:"material_kind,omitempty"`
+	Location     string `json:"location,omitempty"`
 	// Start and End are zero-based rune offsets [Start, End) in the original material.
 	Start int `json:"start"`
 	End   int `json:"end"`
@@ -20,6 +21,7 @@ type EvidenceParagraph struct {
 
 var paragraphBreak = regexp.MustCompile(`\r?\n[\t ]*\r?\n`)
 var citationMarker = regexp.MustCompile(`\[([0-9]+(?:\.[0-9]+)*)\]`)
+var locationMarker = regexp.MustCompile(`(?m)^(第 [0-9]+ 页|工作表：[^\r\n]+|[^\r\n]+ / 第 [0-9]+ 行)`)
 
 func CollectEvidence(materials []Material) []EvidenceParagraph {
 	var evidence []EvidenceParagraph
@@ -29,6 +31,10 @@ func CollectEvidence(materials []Material) []EvidenceParagraph {
 			kind = "long"
 		}
 		sequence := 0
+		lastByte, lastRune := 0, 0
+		markers := locationMarker.FindAllStringIndex(material.Text, -1)
+		markerIndex := 0
+		location, sheet := "", ""
 		appendSpan := func(start, end int) {
 			part := strings.TrimSpace(material.Text[start:end])
 			if part == "" {
@@ -37,14 +43,43 @@ func CollectEvidence(materials []Material) []EvidenceParagraph {
 			start += strings.Index(material.Text[start:end], part)
 			end = start + len(part)
 			sequence++
+			for markerIndex < len(markers) && markers[markerIndex][0] <= start {
+				m := material.Text[markers[markerIndex][0]:markers[markerIndex][1]]
+				if strings.HasPrefix(m, "工作表：") {
+					sheet = m
+					location = m
+				} else if strings.Contains(m, " / 第 ") {
+					location = m
+				} else {
+					sheet = ""
+					location = m
+				}
+				markerIndex++
+			}
+			if location == "" {
+				location = sheet
+			}
+			runeStart := lastRune + utf8.RuneCountInString(material.Text[lastByte:start])
+			runeEnd := runeStart + utf8.RuneCountInString(part)
+			lastByte, lastRune = end, runeEnd
 			evidence = append(evidence, EvidenceParagraph{
 				ID: fmt.Sprintf("%d.%d", i+1, sequence), Name: material.Name, Text: part,
-				MaterialKind: kind, Start: utf8.RuneCountInString(material.Text[:start]),
-				End: utf8.RuneCountInString(material.Text[:end]),
+				MaterialKind: kind, Location: location, Start: runeStart, End: runeEnd,
 			})
 		}
 		if kind == "long" {
-			splitLongEvidence(material.Text, appendSpan)
+			start := 0
+			for _, m := range markers {
+				label := material.Text[m[0]:m[1]]
+				if m[0] <= start || (!strings.HasPrefix(label, "第 ") && !strings.HasPrefix(label, "工作表：")) {
+					continue
+				}
+				base := start
+				splitLongEvidence(material.Text[base:m[0]], func(a, b int) { appendSpan(base+a, base+b) })
+				start = m[0]
+			}
+			base := start
+			splitLongEvidence(material.Text[base:], func(a, b int) { appendSpan(base+a, base+b) })
 			continue
 		}
 		start := 0
@@ -101,4 +136,8 @@ func citationWarnings(draft string, evidence []EvidenceParagraph) []string {
 		}
 	}
 	return warnings
+}
+
+func CheckCitations(draft string, evidence []EvidenceParagraph) []string {
+	return citationWarnings(draft, evidence)
 }

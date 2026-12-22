@@ -16,6 +16,7 @@ async function main(){
       send(type,data){this.dispatchEvent(new MessageEvent(type,{data:JSON.stringify(data)}));}
     };});
     const conversation={id:'c1',title:'测试',messages:[],memory:{enabled:true,recent_turns:6}};
+    let empty=null,emptyReads=0;
     const runs={},posts=[];let reads=0,active=null,delayRead=null,streamAvailable=true;
     const snapshot=()=>JSON.parse(JSON.stringify({conversation,runs,stream_replies:active&&streamAvailable?{[active.run_id]:active.reply_message_id}:{}}));
     await ctx.route('**/*',async route=>{
@@ -25,9 +26,21 @@ async function main(){
       if(p==='/api/auth/session')return route.fulfill({json:{user:{id:'1',username:'test',role:'user'}}});
       if(p==='/api/preferences')return route.fulfill({json:{font_size:18,send_key:'ctrl_enter',context_enabled:true,recent_turns:6}});
       if(p==='/api/web/settings')return route.fulfill({json:{enabled:false,available:false}});
-      if(p==='/api/conversations')return route.fulfill({json:[conversation]});
+      if(p==='/api/conversations'&&req.method()==='POST'){
+        empty={id:'c2',title:'新对话',messages:[]};
+        return route.fulfill({status:201,json:empty});
+      }
+      if(p==='/api/conversations')return route.fulfill({json:empty?[empty,conversation]:[conversation]});
+      if(p==='/api/conversations/c2'&&req.method()==='DELETE'){
+        empty=null;return route.fulfill({status:204});
+      }
+      if(p==='/api/conversations/c2'){
+        emptyReads++;
+        return route.fulfill({json:{conversation:{...empty,messages:null},runs:{}}});
+      }
       if(p==='/api/conversations/c1'){
         reads++;const data=snapshot(),gate=delayRead;delayRead=null;
+        if(!data.conversation.messages.length)data.conversation.messages=null;
         if(gate){gate.started();await gate.wait;}
         return route.fulfill({json:data});
       }
@@ -48,11 +61,28 @@ async function main(){
       }
       return route.fulfill({status:404,body:''});
     });
-    await page.goto(origin+'/?conversation=c1');
+    // Older detail endpoints returned messages:null after creating an empty conversation.
+    await page.goto(origin);
+    await page.locator('#new-conversation').click();
+    const emptyRow=page.locator('[data-conversation-id="c2"]');
+    await emptyRow.waitFor({timeout:5000});
+    await page.waitForTimeout(1250);
+    assert.equal(emptyReads,1,'空对话不应触发一秒重连');
+    assert.equal(await page.locator('#submit').isEnabled(),true);
+    await emptyRow.hover();
+    await emptyRow.locator('.conversation-more').click();
+    assert.equal(await page.locator('#conversation-delete').isEnabled(),true);
+    await page.locator('#conversation-delete').click();
+    await page.locator('#conversation-confirm').click();
+    await emptyRow.waitFor({state:'detached',timeout:5000});
+    assert.equal(empty,null);
+    await page.locator('[data-conversation-id="c1"] .session').click();
+    await page.waitForFunction(()=>document.querySelector('#run-state').textContent==='可以继续发送消息。'&&location.search==='?conversation=c1');
+    console.log('PASS 空消息列表兼容旧服务、新建后无重连、可删除及重新进入空对话');
     await page.locator('#topic').fill('第一个问题');await page.locator('#topic').press('Control+Enter');
     await page.waitForFunction(()=>window.streams.length===1);
     await page.evaluate(()=>{window.streams[0].send('stage','searching');window.streams[0].send('progress',{stage:'reading',candidates:12,read:3,seq:1});});
-    await page.locator('[data-message-content]').filter({hasText:'找到 12 个候选网页，已读取 3 篇'}).waitFor();
+    await page.locator('[data-message-content]').filter({hasText:'已阅读 3 篇资料，正在整理…'}).waitFor();
     await page.evaluate(()=>{window.streams[0].send('stage','generating');window.streams[0].send('delta','第一段');});
     await page.getByText('第一段',{exact:true}).waitFor();
     const healthyReads=reads;

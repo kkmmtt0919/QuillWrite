@@ -25,7 +25,7 @@ func (m Moonshot) callTextWithEffort(kind, system, input, effort string) (string
 	if err != nil {
 		return "", err
 	}
-	body := map[string]any{"model": "kimi-k3.1-pro", "messages": messages, "stream": true}
+	body := map[string]any{"model": m.selectedModel(), "messages": messages, "stream": true, "stream_options": map[string]bool{"include_usage": true}}
 	if effort != "" {
 		body["reasoning_effort"] = effort
 	}
@@ -62,7 +62,7 @@ func (m Moonshot) callTextWithEffort(kind, system, input, effort string) (string
 			m.observe("model_first_body", call, len(part))
 		}
 		m.textDelta(part)
-	})
+	}, func(n int) { m.observe("model_tokens", call, n) })
 }
 
 // An optional allowlist permits a single output type to return to whole
@@ -83,7 +83,7 @@ func textStreamEnabled(kind string) bool {
 
 // Only delta.content is public. Keep trailing whitespace until it is known to
 // be internal, so the concatenated public text matches the final trimmed text.
-func readTextStream(body io.Reader, delta func(string)) (string, error) {
+func readTextStream(body io.Reader, delta func(string), usage ...func(int)) (string, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), 2<<20)
 	var result strings.Builder
@@ -100,6 +100,9 @@ func readTextStream(body io.Reader, delta func(string)) (string, error) {
 			break
 		}
 		var chunk struct {
+			Usage *struct {
+				Total int `json:"total_tokens"`
+			} `json:"usage"`
 			Error   json.RawMessage `json:"error"`
 			Choices []struct {
 				Delta struct {
@@ -110,6 +113,9 @@ func readTextStream(body io.Reader, delta func(string)) (string, error) {
 		}
 		if json.Unmarshal([]byte(raw), &chunk) != nil || (len(chunk.Error) > 0 && string(chunk.Error) != "null") {
 			return "", errors.New("生成流格式无效")
+		}
+		if chunk.Usage != nil && chunk.Usage.Total > 0 && len(usage) > 0 && usage[0] != nil {
+			usage[0](chunk.Usage.Total)
 		}
 		if len(chunk.Choices) == 0 {
 			continue

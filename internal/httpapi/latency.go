@@ -29,7 +29,17 @@ type runLatency struct {
 	webEnabled            bool
 	searchRequested       bool
 	searches              int
+	route, intentModel    string
 	connections           atomic.Int64
+}
+
+func (t *runLatency) routing(route, model string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.route, t.intentModel = route, model
+	t.mu.Unlock()
 }
 
 func newRunLatency(start time.Time, clientID, runID string, inputBytes, materials int) *runLatency {
@@ -94,6 +104,7 @@ func (t *runLatency) finish(category string, calls int64) {
 	t.category = category
 	b, _ := json.Marshal(map[string]any{"client_message_id": t.clientID, "run_id": t.runID,
 		"input_bytes": t.inputBytes, "material_count": t.materials, "has_draft": t.hasDraft, "web_enabled": t.webEnabled,
+		"routing": t.route, "intent_model": t.intentModel,
 		"search_requested": t.searchRequested, "searches": t.searches, "model_calls": calls, "category": t.category, "points_us": t.points, "model_events": t.events})
 	t.mu.Unlock()
 	log.Printf("run_latency %s", b)

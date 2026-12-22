@@ -14,12 +14,9 @@ import (
 	"writing-workbench/internal/writing"
 )
 
-func TestMaterialLimitBeforeModelCalls(t *testing.T) {
+func TestMaterialFileCountBeforeModelCalls(t *testing.T) {
 	for _, input := range []writing.CreateRunInput{
-		{Topic: "帮我处理一下", Source: strings.Repeat("字", 1201)},
-		{Topic: "润色文件一", Materials: []writing.Material{{Text: strings.Repeat("字", 1201)}}},
-		{Topic: "综合两份报告", Materials: []writing.Material{{Text: strings.Repeat("甲", 600)}, {Text: strings.Repeat("乙", 601)}}},
-		{Topic: "帮我处理一下", Source: strings.Repeat("原", 300), Materials: []writing.Material{{Text: strings.Repeat("材", 901)}}},
+		{Topic: "综合材料", Materials: make([]writing.Material, 6)},
 	} {
 		t.Run(input.Topic, func(t *testing.T) {
 			t.Setenv("MOONSHOT_API_KEY", "test-only")
@@ -37,7 +34,7 @@ func TestMaterialLimitBeforeModelCalls(t *testing.T) {
 			}
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/runs", strings.NewReader(string(body))))
-			if response.Code != 422 || len(runs) != 0 || !strings.Contains(response.Body.String(), "1201字") || !strings.Contains(response.Body.String(), "1200字") {
+			if response.Code != 422 || len(runs) != 0 || !strings.Contains(response.Body.String(), "5 个文件") {
 				t.Fatalf("status=%d, runs=%d, response=%s", response.Code, len(runs), response.Body)
 			}
 		})
@@ -45,7 +42,7 @@ func TestMaterialLimitBeforeModelCalls(t *testing.T) {
 }
 
 func TestMaterialLimitAcceptedSynthesis(t *testing.T) {
-	for _, size := range []int{1199, 1200} {
+	for _, size := range []int{1199, 1200, 1201, 5000} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			t.Setenv("MOONSHOT_API_KEY", "test-only")
 			input := writing.CreateRunInput{Topic: "综合两份报告", Materials: []writing.Material{
@@ -54,7 +51,7 @@ func TestMaterialLimitAcceptedSynthesis(t *testing.T) {
 			}}
 			expected := writing.CollectEvidence(input.Materials)
 			lastID := expected[len(expected)-1].ID
-			requestMessages := make(chan string, 4)
+			requestMessages := make(chan string, 100)
 			previous := http.DefaultTransport
 			http.DefaultTransport = voiceTestTransport(func(r *http.Request) (*http.Response, error) {
 				var payload struct {
@@ -66,7 +63,11 @@ func TestMaterialLimitAcceptedSynthesis(t *testing.T) {
 					return nil, err
 				}
 				requestMessages <- payload.Messages[1].Content
-				reply, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": "依据[1.1]和[" + lastID + "]以及未知[9.9]。"}}}})
+				content := "依据[1.1]和[" + lastID + "]以及未知[9.9]。"
+				if strings.Contains(payload.Messages[0].Content, "你在为后续写作整理材料") {
+					content = "本批摘要"
+				}
+				reply, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 				if err != nil {
 					return nil, err
 				}
@@ -92,14 +93,18 @@ func TestMaterialLimitAcceptedSynthesis(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("generation did not finish")
 			}
-			message := <-requestMessages
+			var messages []string
+			for len(requestMessages) > 0 {
+				messages = append(messages, <-requestMessages)
+			}
+			message := strings.Join(messages, "\n")
 			for _, part := range expected {
 				if !strings.Contains(message, fmt.Sprintf("[%s] %s\n%s\n\n", part.ID, part.Name, part.Text)) {
 					t.Fatalf("model missing evidence %s", part.ID)
 				}
 			}
-			if len(requestMessages) != 0 {
-				t.Fatal("unexpected extra model call")
+			if size < 5000 && len(messages) != 1 || size == 5000 && len(messages) < 2 {
+				t.Fatal("unexpected model call count", len(messages))
 			}
 		})
 	}

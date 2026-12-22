@@ -42,7 +42,7 @@ func (m Moonshot) callWithEffort(system, input, effort string) (string, error) {
 		return "", err
 	}
 	call := m.countCall()
-	return sendMoonshotWithContext(m.requestContext(), messages, effort, m.httpClient(), func(event string, size int) {
+	return sendMoonshotNamed(m.requestContext(), messages, effort, m.httpClient(), m.selectedModel(), func(event string, size int) {
 		m.observe(event, call, size)
 	})
 }

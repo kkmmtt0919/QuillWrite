@@ -36,9 +36,9 @@ async function main(){
         if(p==='/api/conversations/c1')return route.fulfill({json:snapshot()});
         if(p==='/api/materials/parse'){
           const body=req.postDataBuffer().toString();uploads.push(body);
-          if(body.includes('超限材料'))return route.fulfill({status:422,headers:{'X-Material-Characters':'1201'},body:'材料超限'});
+          if(body.includes('损坏材料'))return route.fulfill({status:422,body:'文件格式损坏'});
           const text=body.includes('新材料')?'新材料':'旧材料';
-          return route.fulfill({json:{materials:[{name:'资料.txt',text}]}});
+          return route.fulfill({json:{materials:[{id:text,name:'资料.txt',characters:1201}]}});
         }
         if(p==='/api/runs'&&req.method()==='POST'){
           const input=req.postDataJSON();posts.push(input);
@@ -54,7 +54,9 @@ async function main(){
       await page.goto(origin+'/?conversation=c1');
       await page.locator('#quick-actions').waitFor();
       await page.locator('.welcome-landscape').evaluate(img=>img.decode());
-      assert.equal(await page.locator('#quick-actions button').count(),3);
+      assert.equal(await page.locator('#quick-actions button').count(),4);
+      assert.equal(await page.locator('#quick-actions [data-quick]').count(),3);
+      assert.ok(await page.evaluate(()=>document.querySelector('#quick-actions').getBoundingClientRect().top>=document.querySelector('.composer-box').getBoundingClientRect().bottom));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow '+width);
       const composer=await page.locator('#composer').boundingBox();
       assert.ok(composer&&composer.y>=0&&composer.y+composer.height<=height+2,'composer outside viewport '+width+'x'+height);
@@ -81,42 +83,68 @@ async function main(){
       }
       if(width===360){
         await page.locator('#topic').fill('请总结这份材料的重点。');
-        await page.locator('#materials').setInputFiles({name:'资料.txt',mimeType:'text/plain',buffer:Buffer.from('超限材料')});
+        await page.locator('#materials').setInputFiles({name:'资料.txt',mimeType:'text/plain',buffer:Buffer.from('损坏材料')});
         await page.locator('#submit').click();
-        await page.locator('#material-meter').filter({hasText:'1,201'}).waitFor();
+        await page.locator('#request-error').filter({hasText:'文件格式损坏'}).waitFor();
         assert.equal(posts.length,0);
         assert.equal(await page.locator('#materials').evaluate(el=>el.files.length),1);
-        await page.locator('#selected-materials button').click();
+        await page.getByRole('button',{name:'移除 资料.txt'}).click();
       }
+      const mode=kind=>page.locator('[data-quick='+kind+']').click();
+      const option=name=>page.locator('[data-option="'+name+'"]').click();
+      assert.equal(await page.locator('#composer textarea').count(),1);
+      for(const kind of ['edit','summary','write']){
+        await mode(kind);
+        assert.equal(await page.locator('[data-quick][aria-pressed=true]').count(),1);
+        assert.equal(await page.locator('#mode-entry').isVisible(),kind==='write');
+        assert.equal(await page.locator('#topic').inputValue(),width===360?'请总结这份材料的重点。':'');
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        if(shot)await page.screenshot({animations:'disabled',path:path.join(output,width+'-'+kind+'.png')});
+      }
+      await mode('write');
+      assert.equal(await page.locator('#quick-panel').isVisible(),false);
+      assert.equal(await page.locator('[data-quick][aria-pressed=true]').count(),0);
       if(width===430){
-        await page.locator('#paste-source').click();
-        await page.locator('#source').fill('🙂'.repeat(1199));
+        await mode('summary');
+        await page.locator('#topic').fill('🙂'.repeat(1199));
+        await page.locator('#pin-source').click();
         await page.locator('#materials').setInputFiles({name:'资料.txt',mimeType:'text/plain',buffer:Buffer.from('新材料')});
-        await page.locator('#topic').fill('请总结这份材料的重点。');
-        await page.locator('#submit').click();
-        await page.locator('#request-error').filter({hasText:'超出 2 字'}).waitFor();
-        assert.equal(posts.length,0);
-        await page.locator('#source').fill('');
-        await page.locator('#selected-materials button').click();
+        await option('逐份对比');
+        await page.locator('#topic').fill('请保留数字');
+        await page.locator('#edit-source').click();
+        assert.equal(await page.locator('#topic').inputValue(),'🙂'.repeat(1199));
+        await mode('edit');await mode('summary');
+        assert.equal(await page.locator('#topic').inputValue(),'请保留数字');
       }
       if(width===1024){
         await page.locator('#topic').fill('帮我把这句话改得礼貌些。');
         await page.locator('#submit').click();
         await page.locator('#input-guidance').waitFor();
-        await page.getByRole('button',{name:'粘贴原文'}).click();
-        await page.locator('#source').fill('请你尽快回复。');
+        await page.locator('#topic').fill('');
+        await mode('edit');
+        await page.locator('#submit').click();
+        await page.locator('#input-guidance').waitFor();
         assert.equal(posts.length,0);
-        await page.locator('#source').fill('');
+        await option('只改错别字');
+        await page.locator('#topic').fill('这份总结写的真好。');
+      }
+      if(width===390){
+        await mode('summary');
+        await option('行动清单');
+        await page.locator('#materials').setInputFiles({name:'会议.txt',mimeType:'text/plain',buffer:Buffer.from('新材料')});
+        assert.equal(await page.locator('[data-option="逐份对比"]').count(),0);
       }
       if(width===1440){
-        await page.getByRole('button',{name:'帮我写'}).click();
-        assert.equal(await page.locator('#topic').inputValue(),'帮我写一份');
-        await page.getByRole('button',{name:'帮我改'}).click();
-        assert.equal(await page.locator('#topic').inputValue(),'请帮我把这段话改得自然一点，保留原意。');
-        assert.equal(await page.locator('#source').evaluate(el=>el===document.activeElement),true);
-        await page.locator('#source').fill('保留的原文');
-        await page.getByRole('button',{name:'帮我写'}).click();
-        assert.equal(await page.locator('#source').inputValue(),'保留的原文');
+        await mode('write');
+        assert.match(await page.locator('#topic').getAttribute('placeholder'),/活动/);
+        await page.locator('#quick-suggestions select').selectOption('公众号文章');
+        assert.match(await page.locator('#topic').getAttribute('placeholder'),/读者/);
+        await mode('edit');
+        await page.locator('#topic').fill('保留的原文');
+        await page.locator('#pin-source').click();
+        await mode('write');
+        assert.equal(await page.locator('#source-chip').isVisible(),true);
+        await page.locator('#quick-suggestions select').selectOption('请假条');
         await page.locator('#topic').fill('写一篇200字的文章，先给我提纲');
         await page.locator('#writing-mode').selectOption('direct');
         await page.locator('#mode-conflict').waitFor();
@@ -124,7 +152,7 @@ async function main(){
         assert.equal(await page.locator('#writing-mode').inputValue(),'outline');
         await page.locator('#topic').fill('写一份请假条，直接写完');
         await page.locator('#writing-mode').selectOption('direct');
-        await page.locator('#source').fill('');
+        await page.locator('#remove-source').click();
         await page.locator('#materials').setInputFiles({name:'资料.txt',mimeType:'text/plain',buffer:Buffer.from('旧材料')});
         await page.locator('#materials').setInputFiles({name:'资料.txt',mimeType:'text/plain',buffer:Buffer.from('新材料')});
         await page.locator('#selected-materials button').click();
@@ -142,15 +170,31 @@ async function main(){
         await page.locator('#save-web-setting').click();
         await page.getByText('联网设置已保存。').waitFor();
         await page.locator('#close-settings').click();
-        assert.equal(await page.locator('#web-settings-entry').textContent(),'联网已开');
-      }else{
+        assert.equal(await page.locator('#toggle-web').getAttribute('aria-pressed'),'true');
+      }else if(![390,430,1024].includes(width)){
         await page.locator('#topic').fill('写一份停水通知');
       }
       await page.locator('#submit').click();
       await page.waitForFunction(()=>window.streams.length===1);
+      if(width===430){
+        assert.equal(posts[0].quick_option,'逐份对比');
+        assert.equal(posts[0].topic,'请保留数字');
+        assert.equal(posts[0].source.length,2398);
+        assert.deepEqual(posts[0].material_ids,['新材料']);
+      }
       if(width===1440){
+        assert.equal(posts[0].quick_option,'请假条');
+        assert.equal(posts[0].quick_kind,'write');
         assert.equal(posts[0].requested_writing_mode,'direct');
-        assert.equal(posts[0].materials[0].text,'新材料');assert.equal(uploads.length,1);
+        assert.equal(posts[0].material_ids[0],'新材料');assert.equal(uploads.length,1);
+      }
+      if(width===1024){
+        assert.equal(posts[0].quick_kind,'edit');assert.equal(posts[0].quick_option,'只改错别字');
+        assert.equal(posts[0].source,'这份总结写的真好。');assert.equal(posts[0].topic,'');
+      }
+      if(width===390){
+        assert.equal(posts[0].quick_kind,'summary');assert.equal(posts[0].quick_option,'行动清单');
+        assert.equal(posts[0].topic,'');assert.deepEqual(posts[0].material_ids,['新材料']);
       }
       await page.evaluate(t=>{const s=window.streams[0];s.send('stage','generating');s.send('delta',t);},prose);
       await page.locator('[data-message-id="a1"] .draft-body').filter({hasText:'关于明日停水的通知'}).waitFor();
@@ -160,6 +204,7 @@ async function main(){
       conversation.active_run_id='r1';active=null;
       await page.evaluate(()=>window.streams[0].send('end','done'));
       await page.getByRole('button',{name:'复制全文'}).waitFor();
+      assert.equal(await page.locator('#quick-actions button:visible').count(),4);
       if(shot)await page.screenshot({path:path.join(output,width+'-completed.png')});
       if(width===1440){
         await page.getByRole('button',{name:'复制全文'}).click();

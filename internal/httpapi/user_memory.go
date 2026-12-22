@@ -6,8 +6,11 @@ import (
 	"net/http"
 
 	"writing-workbench/internal/auth"
+	"writing-workbench/internal/feedback"
+	"writing-workbench/internal/materials"
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/ocr"
 	"writing-workbench/internal/preferences"
 	"writing-workbench/internal/store"
 	"writing-workbench/internal/webresearch"
@@ -16,6 +19,11 @@ import (
 
 type MemorySnapshotSave func(map[string]writing.Run, int, map[string]writing.Conversation, int, string, memory.Change) error
 type handlerOptions struct {
+	membership     *store.SQLite
+	accounts       *auth.Manager
+	feedbackRepo   feedback.Repository
+	materialRepo   materials.Repository
+	ocrClient      *ocr.Client
 	preferences    preferences.Repository
 	webClient      *webresearch.Client
 	webRepo        WebRepository
@@ -24,6 +32,10 @@ type handlerOptions struct {
 	applyChanges   func(store.Changes) error
 }
 type HandlerOption func(*handlerOptions)
+
+func WithMaterials(repo materials.Repository, client *ocr.Client) HandlerOption {
+	return func(o *handlerOptions) { o.materialRepo, o.ocrClient = repo, client }
+}
 
 func WithIncrementalSave(save func(store.Changes) error) HandlerOption {
 	return func(o *handlerOptions) { o.applyChanges = save }

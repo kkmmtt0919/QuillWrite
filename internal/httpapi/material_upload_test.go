@@ -42,9 +42,13 @@ func TestMaterialUpload(t *testing.T) {
 		status int
 	}{
 		{name: "mixed ordered", files: []writing.Material{{Name: "一.docx"}, {Name: "二.txt", Text: "TXT第二份。"}}, binary: map[string][]byte{"一.docx": uploadDOCX(t, "Word第一份。")}, status: 200},
-		{name: "unsupported", files: []writing.Material{{Name: "a.pdf", Text: "not supported"}}, status: 415},
+		{name: "unsupported", files: []writing.Material{{Name: "a.zip", Text: "not supported"}}, status: 415},
 		{name: "partial failure", files: []writing.Material{{Name: "a.txt", Text: "有效"}, {Name: "b.docx", Text: "not a ZIP"}}, status: 422},
-		{name: "character limit", files: []writing.Material{{Name: "a.txt", Text: strings.Repeat("字", 1201)}}, status: 422},
+		{name: "1199 chars", files: []writing.Material{{Name: "a.txt", Text: strings.Repeat("字", 1199)}}, status: 200},
+		{name: "1200 chars", files: []writing.Material{{Name: "a.txt", Text: strings.Repeat("字", 1200)}}, status: 200},
+		{name: "1201 chars", files: []writing.Material{{Name: "a.txt", Text: strings.Repeat("字", 1201)}}, status: 200},
+		{name: "5000 chars", files: []writing.Material{{Name: "a.txt", Text: strings.Repeat("字", 5000)}}, status: 200},
+		{name: "multiple long files", files: []writing.Material{{Name: "a.txt", Text: strings.Repeat("字", 2500)}, {Name: "b.txt", Text: strings.Repeat("文", 2500)}}, status: 200},
 		{name: "file byte limit", files: []writing.Material{{Name: "a.txt", Text: strings.Repeat("a", materials.MaxFileBytes+1)}}, status: 413},
 		{name: "empty request", status: 422},
 	} {
@@ -71,7 +75,7 @@ func TestMaterialUpload(t *testing.T) {
 			if response.Code != tc.status {
 				t.Fatalf("status=%d: %s", response.Code, response.Body)
 			}
-			if tc.status == 200 {
+			if tc.name == "mixed ordered" {
 				var parsed struct {
 					Materials []writing.Material `json:"materials"`
 				}
@@ -81,7 +85,7 @@ func TestMaterialUpload(t *testing.T) {
 				if len(parsed.Materials) != 2 || parsed.Materials[0].Name != "一.docx" || parsed.Materials[0].Text != "Word第一份。" || parsed.Materials[1].Text != "TXT第二份。" {
 					t.Fatalf("materials=%+v", parsed.Materials)
 				}
-			} else if strings.Contains(response.Body.String(), `"materials"`) {
+			} else if tc.status != 200 && strings.Contains(response.Body.String(), `"materials"`) {
 				t.Fatal("partially parsed files were returned")
 			}
 		})

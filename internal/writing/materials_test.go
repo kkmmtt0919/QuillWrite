@@ -12,7 +12,7 @@ func TestMaterialSizeBoundaries(t *testing.T) {
 	if got := MaterialCharacters("中 A，\t\r\n\u3000😀"); got != 4 {
 		t.Fatalf("characters=%d, want 4", got)
 	}
-	for _, size := range []int{1199, 1200, 1201} {
+	for _, size := range []int{1199, 1200, 1201, 5000} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			for _, multi := range []bool{false, true} {
 				source := strings.Repeat("字", size)
@@ -22,11 +22,8 @@ func TestMaterialSizeBoundaries(t *testing.T) {
 					materials = []Material{{Text: strings.Repeat("材", size-200)}}
 				}
 				err := ValidateMaterialSize(source, materials)
-				if (err != nil) != (size > 1200) {
+				if err != nil {
 					t.Fatalf("multi=%v, error=%v", multi, err)
-				}
-				if err != nil && (!strings.Contains(err.Error(), "1201字") || !strings.Contains(err.Error(), "1200字") || !strings.Contains(err.Error(), "不会自动截断")) {
-					t.Fatal(err)
 				}
 			}
 		})

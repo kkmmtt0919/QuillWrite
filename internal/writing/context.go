@@ -118,7 +118,11 @@ func (r Run) ContextMaterials() string {
 	var b strings.Builder
 	if len(r.Evidence) > 0 {
 		for _, p := range r.Evidence {
-			fmt.Fprintf(&b, "[%s] %s\n%s\n", p.ID, p.Name, p.Text)
+			if p.Location != "" {
+				fmt.Fprintf(&b, "[%s] %s / %s\n%s\n", p.ID, p.Name, p.Location, p.Text)
+			} else {
+				fmt.Fprintf(&b, "[%s] %s\n%s\n", p.ID, p.Name, p.Text)
+			}
 		}
 	} else {
 		for i, m := range r.Materials {

@@ -18,6 +18,7 @@ func CloneRun(r Run) Run {
 	}
 	r.OutlineHistory = append([]OutlineHistoryEntry(nil), r.OutlineHistory...)
 	r.Materials = append([]Material(nil), r.Materials...)
+	r.MaterialIDs = append([]string(nil), r.MaterialIDs...)
 	r.Evidence = append([]EvidenceParagraph(nil), r.Evidence...)
 	r.CitationWarnings = append([]string(nil), r.CitationWarnings...)
 	cloneInput := func(input *CreateRunInput) *CreateRunInput {
@@ -26,6 +27,9 @@ func CloneRun(r Run) Run {
 		}
 		copy := *input
 		copy.Materials = append([]Material(nil), input.Materials...)
+		copy.MaterialIDs = append([]string(nil), input.MaterialIDs...)
+		copy.SourceIDs = append([]string(nil), input.SourceIDs...)
+		copy.TopicIDs = append([]string(nil), input.TopicIDs...)
 		return &copy
 	}
 	r.RetryInput = cloneInput(r.RetryInput)

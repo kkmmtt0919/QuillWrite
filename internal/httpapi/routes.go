@@ -17,12 +17,22 @@ import (
 
 	"writing-workbench/internal/auth"
 	intentrules "writing-workbench/internal/intent"
+	"writing-workbench/internal/materials"
 	"writing-workbench/internal/memory"
 	"writing-workbench/internal/model"
 	"writing-workbench/internal/store"
 	"writing-workbench/internal/webresearch"
 	"writing-workbench/internal/writing"
 )
+
+var errMaterialTotal = errors.New("文件合计不能超过 50 MiB")
+
+func materialReferenceStatus(err error) int {
+	if errors.Is(err, errMaterialTotal) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusNotFound
+}
 
 func NewHandler(runs map[string]writing.Run, nextID int, moonshot model.Moonshot, save func(map[string]writing.Run, int) error) http.Handler {
 	return NewConversationHandler(runs, nextID, map[string]writing.Conversation{}, 1, moonshot, func(r map[string]writing.Run, n int, _ map[string]writing.Conversation, _ int) error {
@@ -44,10 +54,116 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		return a == nil || executions[a.RunID] == a.Execution
 	}
 	mux := http.NewServeMux()
+	registerMembership(mux, options)
 	registerMemoryRoutes(mux, options)
 	registerPreferenceRoutes(mux, options)
+	registerFeedbackRoutes(mux, options.feedbackRepo)
 	registerWebRoutes(mux, options)
-	mux.HandleFunc("POST /api/materials/parse", parseMaterialUpload)
+	if options.materialRepo == nil {
+		options.materialRepo = materials.NewMemoryRepository()
+	}
+	processor := &materialProcessor{repo: options.materialRepo, ocr: options.ocrClient, membership: options.membership}
+	processor.guard = func(owner, cid string, save func() error) error {
+		mu.Lock()
+		defer mu.Unlock()
+		c, ok := conversations[cid]
+		if !ok || c.OwnerID != owner {
+			return materials.ErrReference
+		}
+		return save()
+	}
+	mux.HandleFunc("POST /api/materials/parse", func(w http.ResponseWriter, r *http.Request) {
+		u := auth.CurrentUser(r.Context())
+		// Text chunks carry pasted input and do not invoke file parsing.
+		if r.URL.Query().Get("text_part") != "1" {
+			if err := checkFiles(options.membership, u, 1); err != nil {
+				quotaHTTP(w, err)
+				return
+			}
+		}
+		if r.URL.Query().Get("references") != "1" {
+			processor.serve(w, r, u.ID, "", false)
+			return
+		}
+		owner, cid := auth.UserID(r.Context()), r.URL.Query().Get("conversation_id")
+		mu.Lock()
+		c, ok := conversations[cid]
+		mu.Unlock()
+		if owner == "" {
+			http.Error(w, "请先登录。", 401)
+			return
+		}
+		if !ok || c.OwnerID != owner {
+			http.Error(w, "对话不存在。", 404)
+			return
+		}
+		processor.serve(w, r, owner, cid, true)
+	})
+	mux.HandleFunc("GET /api/materials/text/{id}", func(w http.ResponseWriter, r *http.Request) {
+		owner, cid := auth.UserID(r.Context()), r.URL.Query().Get("conversation_id")
+		mu.Lock()
+		c, ok := conversations[cid]
+		mu.Unlock()
+		if owner == "" || !ok || c.OwnerID != owner {
+			http.Error(w, "材料不存在。", 404)
+			return
+		}
+		ref, err := options.materialRepo.GetMaterial(r.Context(), owner, cid, r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "材料不存在。", 404)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, ref.Text)
+	})
+	hydrate := func(ctx context.Context, owner string, input writing.CreateRunInput) (writing.CreateRunInput, error) {
+		if len(input.Materials)+len(input.MaterialIDs) > materials.MaxFiles {
+			return input, fmt.Errorf("每次最多添加 5 个文件")
+		}
+		totalBytes := 0
+		for _, f := range input.Materials {
+			if f.Bytes < 0 || f.Bytes > materials.MaxFileBytes {
+				return input, errMaterialTotal
+			}
+			totalBytes += f.Bytes
+		}
+		if totalBytes > materials.MaxTotalBytes {
+			return input, errMaterialTotal
+		}
+		if len(input.MaterialIDs)+len(input.SourceIDs)+len(input.TopicIDs) == 0 {
+			return input, nil
+		}
+		if owner == "" || input.ConversationID == "" {
+			return input, materials.ErrReference
+		}
+		for _, id := range input.MaterialIDs {
+			ref, e := options.materialRepo.GetMaterial(ctx, owner, input.ConversationID, id)
+			if e != nil || ref.Format == "text_part" {
+				return input, materials.ErrReference
+			}
+			totalBytes += ref.Bytes
+			if totalBytes > materials.MaxTotalBytes {
+				return input, errMaterialTotal
+			}
+			input.Materials = append(input.Materials, writing.Material{Name: ref.Name, Text: ref.Text, Bytes: ref.Bytes})
+		}
+		for _, id := range input.SourceIDs {
+			ref, e := options.materialRepo.GetMaterial(ctx, owner, input.ConversationID, id)
+			if e != nil {
+				return input, materials.ErrReference
+			}
+			input.Source += ref.Text
+		}
+		for _, id := range input.TopicIDs {
+			ref, e := options.materialRepo.GetMaterial(ctx, owner, input.ConversationID, id)
+			if e != nil {
+				return input, materials.ErrReference
+			}
+			input.Topic += ref.Text
+		}
+		return input, nil
+	}
 	mux.HandleFunc("GET /api/trends/baidu", baiduTrendsHandler())
 	mux.HandleFunc("GET /api/trends/douyin", douyinTrendsHandler())
 	mux.HandleFunc("GET /api/trends/weibo", weiboTrendsHandler())
@@ -195,7 +311,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			log.Printf("保存操作失败状态: %v", err)
 		}
 	}
-	registerDocumentEdits(mux, &mu, runs, conversations, &nextID, moonshot, conversationBusy, appendMessage, finishReply, persist)
+	registerDocumentEdits(mux, &mu, runs, conversations, &nextID, moonshot, conversationBusy, appendMessage, finishReply, persist, options.membership)
 	mux.HandleFunc("GET /api/conversations", func(w http.ResponseWriter, r *http.Request) {
 		query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		mu.Lock()
@@ -371,6 +487,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "对话删除保存失败，请重试。", http.StatusInternalServerError)
 			return
 		}
+		if err := options.materialRepo.DeleteMaterials(r.Context(), owner, id); err != nil {
+			log.Print("清理对话材料失败")
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -387,7 +506,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		for _, message := range conversation.Messages {
 			if run, ok := runs[message.RunID]; ok && run.ConversationID == conversation.ID && ownsRun(r, run) {
 				if _, exists := tasks[run.ID]; !exists {
-					tasks[run.ID] = writing.CloneRun(run)
+					tasks[run.ID] = publicRun(run)
 				}
 				if execution := executions[run.ID]; execution != nil && message.Kind == "pending" && execution.replyID == message.ID {
 					streamReplies[run.ID] = message.ID
@@ -396,6 +515,10 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		conversation = writing.CloneConversation(conversation)
 		mu.Unlock()
+		// Detail responses always expose an iterable history, even for empty snapshots.
+		if conversation.Messages == nil {
+			conversation.Messages = []writing.Message{}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"conversation": conversation, "runs": tasks, "stream_replies": streamReplies})
 	})
@@ -424,7 +547,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		run, found := runs[id]
 		found = found && ownsRun(r, run)
 		if found {
-			run = writing.CloneRun(run)
+			run = publicRun(run)
 		}
 		mu.Unlock()
 
@@ -438,18 +561,57 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 	processRun := func(w http.ResponseWriter, r *http.Request) {
 		accepted, _ := r.Context().Value(acceptedMessageKey{}).(*acceptedMessage)
+		legacyMeter, _ := r.Context().Value(legacyMeterKey{}).(*outputMeter)
+		legacyStarted := false
+		defer func() {
+			if !legacyStarted {
+				legacyMeter.settle()
+			}
+		}()
 		localModel := moonshot
 		if accepted != nil {
-			localModel = localModel.WithCallCounter(&accepted.Calls).WithTrace(accepted.Latency.modelEvent).WithExecution(r.Context(), accepted.delta)
+			localModel = trackedModel(localModel, options.membership, auth.UserID(r.Context()), &accepted.Calls, accepted.Latency).WithExecution(r.Context(), accepted.delta)
+		} else if legacyMeter != nil {
+			localModel = trackedModel(localModel, options.membership, auth.UserID(r.Context()), nil, nil).WithExecution(context.WithoutCancel(r.Context()), nil)
 		}
 		var input writing.CreateRunInput
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			http.Error(w, "Invalid request body", http.StatusBadRequest)
 			return
 		}
+		if len(input.Materials)+len(input.MaterialIDs) > materials.MaxFiles {
+			http.Error(w, "每次最多添加 5 个文件。", 422)
+			return
+		}
+		if err := checkFiles(options.membership, auth.CurrentUser(r.Context()), len(input.Materials)+len(input.MaterialIDs)); err != nil {
+			quotaHTTP(w, err)
+			return
+		}
+		var hydrateErr error
+		input, hydrateErr = hydrate(r.Context(), auth.UserID(r.Context()), input)
+		if hydrateErr != nil {
+			http.Error(w, hydrateErr.Error(), materialReferenceStatus(hydrateErr))
+			return
+		}
+		if len(input.Topic) > 12000 && (input.QuickKind == "" || input.QuickKind == "write") {
+			// Keep the complete pasted input as source, with the request's
+			// beginning and end available to the action resolver.
+			runes := []rune(input.Topic)
+			input.Source = input.Topic + "\n\n" + input.Source
+			input.Topic = string(runes[:min(500, len(runes))]) + "\n[完整输入见原文]\n" + string(runes[max(0, len(runes)-500):])
+		}
 		if err := writing.ValidateMaterialSize(input.Source, input.Materials); err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
+		}
+		quick, quickErr := quickTask(input)
+		if quickErr != nil {
+			http.Error(w, quickErr.Error(), 422)
+			return
+		}
+		if quick != nil {
+			input.Topic = quickLabel(input)
+			input.NewTask = true
 		}
 		if strings.TrimSpace(input.Topic) == "" {
 			http.Error(w, "请输入问题或写作要求。", 422)
@@ -545,7 +707,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 		// Only the explicit current user request is eligible. Attachments and
 		// generated text can never become personal memory through this path.
-		if options.memories != nil && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 && memory.CommandCandidate(input.Topic) {
+		if quick == nil && options.memories != nil && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 && memory.CommandCandidate(input.Topic) {
 			if input.ConversationID == "" || (options.saveWithMemory == nil && options.applyChanges == nil) {
 				reject("请先新建对话，再发送长期记忆指令。", 422)
 				return
@@ -644,11 +806,16 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 		}
 
-		var unified *model.Understanding
+		unified := quick
 		var requestWebEnabled bool
+		longMaterials := materialBytes(input.Source, input.Materials) > materialDirectBudget
 		currentEvidence := model.UnderstandingEvidence{Source: input.Source}
-		for i, material := range input.Materials {
-			currentEvidence.Materials = append(currentEvidence.Materials, model.UnderstandingMaterial{Number: i + 1, Text: material.Text})
+		if longMaterials {
+			currentEvidence = model.UnderstandingEvidence{CatalogOnly: true, Catalog: catalogFor(input.Source, input.Materials)}
+		} else {
+			for i, material := range input.Materials {
+				currentEvidence.Materials = append(currentEvidence.Materials, model.UnderstandingMaterial{Number: i + 1, Text: material.Text})
+			}
 		}
 		if accepted != nil {
 			webAllowed := false
@@ -668,13 +835,23 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			// Explicit new writing with no active task, attachments or web
 			// access can use the existing deterministic intent rule.
-			if !webAllowed && !hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
+			if unified == nil && !webAllowed && !hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 {
 				intent, _ := intentrules.Resolve(input.Topic, func(string) (string, error) { return "unclear", nil })
 				if intent == "create" {
 					unified = &model.Understanding{Action: "new_task", Intent: "create", EffectiveRequest: input.Topic}
 				}
 			}
+			// A self-contained short writing request needs no model routing call,
+			// even when web access is enabled. Search-related wording stays on the
+			// normal route so the model can decide whether retrieval is needed.
+			if unified == nil && !hasActive && strings.TrimSpace(input.Source) == "" && len(input.Materials) == 0 && intentrules.ClearWriting(input.Topic) {
+				unified = &model.Understanding{Action: "new_task", Intent: "create", EffectiveRequest: input.Topic}
+			}
+			if unified != nil {
+				accepted.Latency.routing("local", "")
+			}
 			if unified == nil {
+				accepted.Latency.routing("model", model.IntentModel())
 				names := make([]string, 0, len(input.Materials))
 				for _, material := range input.Materials {
 					names = append(names, material.Name)
@@ -691,6 +868,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					return
 				}
 				understandingContext := promptContext
+				if longMaterials {
+					understandingContext.Materials = ""
+					understandingContext.WebSources = ""
+					understandingContext.Draft = ""
+					understandingContext.Outline = ""
+				}
 				if !strings.Contains(input.Topic, "资料") && !strings.Contains(input.Topic, "材料") && !strings.Contains(input.Topic, "附件") && !strings.Contains(input.Topic, "来源") && !strings.Contains(input.Topic, "引用") {
 					understandingContext.Materials = ""
 					understandingContext.WebSources = ""
@@ -849,6 +1032,13 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			reject("请粘贴要提取观点或综合的原文，或上传材料。", http.StatusUnprocessableEntity)
 			return
 		}
+		if intent == "create" && (longMaterials || (quick != nil && hasSource)) && len(evidence) == 0 {
+			files := append([]writing.Material(nil), input.Materials...)
+			if input.Source != "" {
+				files = append(files, writing.Material{Name: "独立原文", Text: input.Source})
+			}
+			evidence = writing.CollectEvidence(files)
+		}
 
 		personalizedModel := localModel
 		var personalizeErr error
@@ -882,20 +1072,22 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			nextID++
 		}
 		run := writing.Run{
-			TaskID:           id,
-			OriginalRequest:  classificationInput,
-			EffectiveRequest: classificationInput,
-			ID:               id,
-			OwnerID:          auth.UserID(r.Context()),
-			ConversationID:   input.ConversationID,
-			ReplyMessageID:   replyID,
-			Status:           "running",
-			Result:           "",
-			Topic:            input.Topic,
-			Intent:           intent,
-			Source:           input.Source,
-			Materials:        input.Materials,
-			Evidence:         evidence,
+			TaskID:                id,
+			OriginalRequest:       classificationInput,
+			EffectiveRequest:      classificationInput,
+			ID:                    id,
+			OwnerID:               auth.UserID(r.Context()),
+			ConversationID:        input.ConversationID,
+			ReplyMessageID:        replyID,
+			Status:                "running",
+			Result:                "",
+			Topic:                 input.Topic,
+			Intent:                intent,
+			Source:                input.Source,
+			Materials:             input.Materials,
+			MaterialIDs:           input.MaterialIDs,
+			HasMaterialReferences: len(input.MaterialIDs)+len(input.SourceIDs)+len(input.TopicIDs) > 0,
+			Evidence:              evidence,
 		}
 		if accepted != nil {
 			run.RequestHash = runs[id].RequestHash
@@ -905,6 +1097,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 
 		if intent == "create" {
 			run.Genre, run.TargetWords, run.WritingMode = intentrules.CreateOptions(classificationInput)
+			if quick != nil {
+				run.Genre, _, _ = intentrules.CreateOptions(input.QuickOption)
+				if input.QuickOption == "短视频口播" {
+					run.Genre = "douyin"
+				}
+			}
 			if followup.Action == "" || followup.Action == "new_task" {
 				mode, err := intentrules.ResolveWritingMode(input.Topic, input.RequestedWritingMode, run.WritingMode)
 				if err != nil {
@@ -947,6 +1145,8 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				run.DocumentVersion = 1
 			}
 			run.Materials = active.Materials
+			run.MaterialIDs = active.MaterialIDs
+			run.HasMaterialReferences = active.HasMaterialReferences
 			run.Evidence = active.Evidence
 			run.Research = webresearch.Clone(active.Research)
 			if followup.Action == "revise_draft" {
@@ -1009,6 +1209,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			checkpointFailed := false
 			searchStarted := false
 			searchInterrupted := false
+			var researchQuotaErr error
 			task.Research = webresearch.Clone(task.Research)
 			if options.webRepo != nil && (task.Intent == "create" || task.Intent == "chat" || task.Action == "revise_outline" || task.Action == "revise_draft") {
 				switch {
@@ -1031,7 +1232,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 					if accepted != nil {
 						accepted.Latency.mark("plan_begin")
 					}
-					if unified != nil {
+					if unified != nil && (quick == nil || intentrules.ClearWriting(task.Topic)) {
 						plan = unified.Plan()
 					} else {
 						plan, planErr = personalizedModel.WithContext(promptContext).PlanResearch(planRequest, task.Intent)
@@ -1045,6 +1246,15 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 							task.Research = &webresearch.Session{Status: "failed", Message: "检索规划失败；本轮未检索网页。"}
 						}
 					} else if plan.NeedSearch {
+						var reservation store.Reservation
+						if options.membership != nil {
+							var err error
+							reservation, err = reserveFixed(options.membership, auth.CurrentUser(r.Context()), store.ResearchQuota, 1, false)
+							if err != nil {
+								researchQuotaErr = err
+								break
+							}
+						}
 						if accepted != nil {
 							accepted.Latency.mark("search_begin")
 						}
@@ -1056,6 +1266,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 						mu.Lock()
 						if !isCurrent(accepted) {
 							mu.Unlock()
+							if options.membership != nil {
+								_ = options.membership.Settle(reservation)
+							}
 							return
 						}
 						progress := task
@@ -1069,6 +1282,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 						}
 						mu.Unlock()
 						if checkpointFailed {
+							if options.membership != nil {
+								_ = options.membership.Settle(reservation)
+							}
 							break
 						}
 						searchStarted = true
@@ -1087,6 +1303,16 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 								mu.Unlock()
 							}
 						})
+						if options.membership != nil {
+							n := 0
+							if result.Status == "complete" && webresearch.ContextText(&result) != "" {
+								n = 1
+							}
+							if err := finishFixed(options.membership, reservation, n); err != nil {
+								researchQuotaErr = err
+							}
+							_ = options.membership.RecordCost(task.OwnerID, reservation.Operation, "search", result.SearchCount, nil)
+						}
 						searchInterrupted = result.Status == "cancelled"
 						if accepted != nil {
 							accepted.Latency.search(result.SearchCount)
@@ -1118,9 +1344,37 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				}
 				mu.Unlock()
 			}
+			generationTask := task
+			generationReferences := referenceText
+			var preparationErr error
+			largeTask := materialBytes(task.Source, task.Materials) > materialDirectBudget
+			if largeTask && task.Intent != "chat" {
+				if task.Intent == "rewrite" || task.Action == "revise_draft" {
+					// Rewrite the complete source in order. Only supporting
+					// references are condensed for each source segment.
+					generationTask.Evidence = nil
+					generationTask.Materials = nil
+					if len(referenceText) > materialDirectBudget {
+						parts := writing.CollectEvidence([]writing.Material{{Name: "补充参考资料", Text: referenceText}})
+						var reduced []writing.EvidenceParagraph
+						reduced, preparationErr = summarizeMaterials(personalizedModel, task.Requirements(), parts)
+						generationReferences = materialLines(reduced)
+					}
+				} else {
+					request := input.Topic
+					if quick != nil {
+						request = task.Requirements()
+					}
+					generationTask, preparationErr = prepareMaterialTask(personalizedModel, task, request)
+				}
+			}
 			runContext := promptContext
 			if task.Intent != "chat" && task.ConversationID != "" {
-				runContext = task.PromptContext(promptContext)
+				runContext = generationTask.PromptContext(promptContext)
+				if largeTask && (task.Intent == "rewrite" || task.Action == "revise_draft") {
+					runContext.Materials = ""
+					runContext.Draft = ""
+				}
 			} else {
 				if sources := webresearch.ContextText(task.Research); sources != "" {
 					runContext.WebSources = sources
@@ -1132,12 +1386,40 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			generationStarted := time.Now()
 			var generated writing.Run
-			if searchInterrupted {
+			if researchQuotaErr != nil {
+				generated = task
+				generated.Status, generated.Result = "failed", "联网研究未执行，请查看订阅额度。"
+				var q *store.QuotaError
+				if errors.As(researchQuotaErr, &q) {
+					generated.QuotaIssue = &writing.QuotaIssue{Resource: q.Resource, Reason: q.Reason, ResetAt: q.ResetAt, Action: q.Action}
+				}
+			} else if searchInterrupted {
 				generated = task
 				generated.Status, generated.Result = "failed", "检索已停止或超时，请重试。"
 			} else if checkpointFailed {
 				generated = task
 				generated.Status, generated.Result = "failed", "检索状态保存失败，请重试。"
+			} else if preparationErr != nil {
+				generated = task
+				generated.Status = "failed"
+				generated.Result = "材料分批处理未完成，请重试。"
+			} else if unified != nil && unified.MaterialAnswer && longMaterials {
+				generated = task
+				parts := taskEvidence(task)
+				selected := selectQuestionEvidence(input.Topic, parts)
+				var err error
+				if len(selected) == 0 {
+					selected, err = summarizeMaterials(personalizedModel, input.Topic, parts)
+				}
+				if err == nil {
+					generated.Result, err = runner.AnswerMaterialEvidence(input.Topic, materialLines(selected))
+				}
+				if err != nil {
+					generated.Status = "failed"
+					generated.Result = "材料回答未完成，请重试。"
+				} else {
+					generated.Status = "completed"
+				}
 			} else if unified != nil && unified.MaterialAnswer {
 				generated = task
 				answer, err := runner.AnswerMaterials(input.Topic, currentEvidence)
@@ -1160,8 +1442,33 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				generated = task
 				generated.Status = "completed"
 				generated.Result = "本次未取得可引用的网页原文，无法确认最新信息。请稍后重试或提供资料。"
+			} else if largeTask && (task.Intent == "rewrite" || task.Action == "revise_draft") && len(task.Source) > materialDirectBudget {
+				generated = task
+				var err error
+				generated.Result, err = runner.RewriteLong(task.Requirements()+"\n本轮要求："+task.Topic, task.Source, generationReferences)
+				if err != nil {
+					generated.Status = "failed"
+					generated.Result = "全文改写未完成，请重试。"
+				} else {
+					generated.Status = "completed"
+					generated.DocumentVersion++
+					if len(task.Evidence) > 0 {
+						generated.CitationWarnings = writing.CheckCitations(generated.Result, task.Evidence)
+					}
+					generated.CitationWarnings = append(generated.CitationWarnings, webresearch.ApplyCitations(generated.Research, generated.Result)...)
+				}
 			} else {
-				generated = writing.GenerateInitial(task, referenceText, runner)
+				generated = writing.GenerateInitial(generationTask, generationReferences, runner)
+				// Keep the original materials and citations in the stored version.
+				generated.Materials = task.Materials
+				generated.Evidence = task.Evidence
+				generated.Source = task.Source
+				if generated.Intent == "synthesize" && generated.Status == "completed" && largeTask {
+					generated.CitationWarnings = writing.CheckCitations(generated.Result, task.Evidence)
+				}
+			}
+			if accepted == nil {
+				legacyMeter.finish(&generated, nil)
 			}
 			if task.Research != nil {
 				log.Printf("research_timing stage=generation elapsed=%s failed=%t", time.Since(generationStarted), generated.Status == "failed")
@@ -1209,7 +1516,8 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		if accepted != nil {
 			work(run, references.String())
 		} else {
-			go work(run, references.String())
+			legacyStarted = true
+			go func() { defer legacyMeter.settle(); work(run, references.String()) }()
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -1242,13 +1550,22 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "请提供有效的稿件和版本。", 422)
 			return
 		}
-		if input.TargetRunID != "" && (strings.TrimSpace(input.Source) != "" || len(input.Materials) > 0) {
+		if input.TargetRunID != "" && (strings.TrimSpace(input.Source) != "" || len(input.Materials)+len(input.MaterialIDs)+len(input.SourceIDs)+len(input.TopicIDs) > 0) {
 			http.Error(w, "指定稿件修改时请先移除新增原文和附件。", 422)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		if err := checkFiles(options.membership, auth.CurrentUser(r.Context()), len(input.Materials)+len(input.MaterialIDs)); err != nil {
+			quotaHTTP(w, err)
+			return
+		}
 		if input.ClientMessageID == "" {
-			processRun(w, r)
+			meter, err := newOutputMeter(options.membership, auth.CurrentUser(r.Context()))
+			if err != nil {
+				quotaHTTP(w, err)
+				return
+			}
+			processRun(w, r.WithContext(context.WithValue(r.Context(), legacyMeterKey{}, meter)))
 			return
 		}
 		owner := auth.UserID(r.Context())
@@ -1256,20 +1573,38 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "请先登录。", 401)
 			return
 		}
-		if !clientIDPattern.MatchString(input.ClientMessageID) || input.ConversationID == "" || strings.TrimSpace(input.Topic) == "" {
+		if !clientIDPattern.MatchString(input.ClientMessageID) || input.ConversationID == "" || (input.QuickKind == "" && strings.TrimSpace(input.Topic) == "" && len(input.TopicIDs) == 0) {
 			http.Error(w, "消息标识、对话或内容无效。", 422)
+			return
+		}
+		if len(input.Materials)+len(input.MaterialIDs) > materials.MaxFiles {
+			http.Error(w, "每次最多添加 5 个文件。", 422)
 			return
 		}
 		if err := writing.ValidateMaterialSize(input.Source, input.Materials); err != nil {
 			http.Error(w, err.Error(), 422)
 			return
 		}
-		inputBytes := len(input.Topic) + len(input.Source)
-		for _, material := range input.Materials {
-			inputBytes += len(material.Text)
-		}
 		// The run ID is assigned while holding mu below.
 		hash := requestHash(input)
+		resolved, resolveErr := hydrate(r.Context(), owner, input)
+		if resolveErr != nil {
+			http.Error(w, resolveErr.Error(), materialReferenceStatus(resolveErr))
+			return
+		}
+		if _, err := quickTask(resolved); err != nil {
+			http.Error(w, err.Error(), 422)
+			return
+		}
+		resolved.Topic = quickLabel(resolved)
+		if strings.TrimSpace(resolved.Topic) == "" {
+			http.Error(w, "请输入问题或写作要求。", 422)
+			return
+		}
+		inputBytes := len(resolved.Topic) + len(resolved.Source)
+		for _, material := range resolved.Materials {
+			inputBytes += len(material.Text)
+		}
 		lockStarted := time.Now()
 		mu.Lock()
 		lockWait := time.Since(lockStarted)
@@ -1312,12 +1647,18 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				return
 			}
 		}
+		meter, meterErr := newOutputMeter(options.membership, auth.CurrentUser(r.Context()))
+		if meterErr != nil {
+			mu.Unlock()
+			quotaHTTP(w, meterErr)
+			return
+		}
 		id := strconv.Itoa(nextID)
-		latency := newRunLatency(started, input.ClientMessageID, id, inputBytes, len(input.Materials))
+		latency := newRunLatency(started, input.ClientMessageID, id, inputBytes, len(input.Materials)+len(input.MaterialIDs))
 		latency.points["accept_lock_wait"] = lockWait.Microseconds()
 		latency.mark("accept_lock_acquired")
 		nextID++
-		userID := appendMessage(input.ConversationID, "user", input.Topic, "", id, 0)
+		userID := appendMessage(input.ConversationID, "user", resolved.Topic, "", id, 0)
 		replyID := appendMessage(input.ConversationID, "assistant", "正在接收消息…", "pending", id, 0)
 		c := conversations[input.ConversationID]
 		var user writing.Message
@@ -1328,7 +1669,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 		}
 		if len(before.Messages) == 0 && !before.TitleEdited {
-			title := []rune(strings.TrimSpace(input.Topic))
+			title := []rune(strings.TrimSpace(resolved.Topic))
 			if len(title) > 24 {
 				title = title[:24]
 			}
@@ -1336,13 +1677,24 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		conversations[c.ID] = c
 		run := writing.Run{ID: id, TaskID: id, OwnerID: owner, ConversationID: c.ID, ReplyMessageID: replyID,
-			Topic: input.Topic, Status: "running", Phase: "accepted", RequestHash: hash, Materials: input.Materials, Source: input.Source}
+			Topic: resolved.Topic, Status: "running", Phase: "accepted", RequestHash: hash, Materials: resolved.Materials, MaterialIDs: input.MaterialIDs, Source: resolved.Source}
 		original := input
 		original.ClientMessageID = ""
 		run.RequestInput = &original
 		runs[id] = run
 		latency.mark("accept_save_begin")
-		if err := persist("accept", c.ID, []string{id}, userID, replyID); err != nil {
+		keepIDs := append(append(append([]string{}, input.MaterialIDs...), input.SourceIDs...), input.TopicIDs...)
+		_, sqliteMaterials := options.materialRepo.(*store.SQLite)
+		atomicMaterials := sqliteMaterials && options.applyChanges != nil
+		changes, saveErr := collectChanges("accept", c.ID, []string{id}, []string{userID, replyID}, runs, conversations, nextID, nextConversationID)
+		if saveErr == nil {
+			if atomicMaterials {
+				changes.MaterialOwner, changes.MaterialConversation, changes.KeepMaterialIDs = owner, c.ID, keepIDs
+			}
+			saveErr = commit(changes)
+		}
+		if saveErr != nil {
+			meter.settle()
 			delete(runs, id)
 			nextID--
 			conversations[c.ID] = before
@@ -1350,11 +1702,22 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "消息保存失败，请重试。", 500)
 			return
 		}
+		if !atomicMaterials {
+			for _, refID := range keepIDs {
+				if err := options.materialRepo.KeepMaterial(context.WithoutCancel(r.Context()), owner, c.ID, refID); err != nil {
+					log.Print("材料引用保留失败")
+				}
+			}
+		}
 		latency.mark("accept_save_end")
 		stream := newMessageStream()
+		stream.meter = meter
 		stream.latency = latency
 		streams[id] = stream
 		execution := newRunExecution(r.Context(), replyID, stream, nil)
+		if meter != nil {
+			meter.cancel = execution.cancel
+		}
 		execution.input = &input
 		executions[id] = execution
 		response := acceptedResponse(c, user, run)
@@ -1365,6 +1728,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		worker.Body = io.NopCloser(bytes.NewReader(body))
 		go func() {
 			defer execution.cancel()
+			defer meter.settle()
 			rec := &discardResponse{header: make(http.Header)}
 			processRun(rec, worker)
 			a.first.Do(func() {
@@ -1379,6 +1743,9 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			if !isCurrent(a) {
 				mu.Unlock()
 				return
+			}
+			if a.generated != nil {
+				meter.finish(a.generated, stream)
 			}
 			previousActive := conversations[input.ConversationID].ActiveRunID
 			if a.generated != nil {
@@ -1448,6 +1815,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			}
 			delete(streams, id)
 			delete(executions, id)
+			meter.settle()
 			mu.Unlock()
 			stream.end(failed)
 			latency.finish(category, a.Calls.Load())
@@ -1648,12 +2016,20 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "提纲状态或版本已变更，请刷新页面。", http.StatusConflict)
 			return
 		}
+		meter, meterErr := newOutputMeter(options.membership, auth.CurrentUser(r.Context()))
+		if meterErr != nil {
+			mu.Unlock()
+			quotaHTTP(w, meterErr)
+			return
+		}
+		defer meter.settle()
 		personalizedModel, personalizeErr := personalize(options, moonshot, auth.UserID(r.Context()), input.Feedback, "create")
 		if personalizeErr != nil {
 			mu.Unlock()
 			http.Error(w, "长期记忆读取失败，请重试。", 503)
 			return
 		}
+		personalizedModel = trackedModel(personalizedModel, options.membership, auth.UserID(r.Context()), nil, nil)
 		actionContext := writing.ContextFor(conversations[run.ConversationID], runs, false)
 		actionContext = run.PromptContext(actionContext)
 		actionModel := personalizedModel.WithContext(actionContext)
@@ -1714,8 +2090,18 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		updated.OutlineHistory = append(history, writing.OutlineHistoryEntry{Version: current.OutlineVersion, Text: current.Outline})
 		updated.PreviousOutline = current.Outline
 		updated.Outline = revision.Outline
+		if meter != nil {
+			updated.Outline, updated.QuotaTruncated, err = meter.replacement(updated.Outline)
+			if err != nil {
+				failAction(run, "额度结算失败，请重试。")
+				quotaHTTP(w, err)
+				return
+			}
+		}
 		updated.OutlineChanges = revision.Changes
 		updated.OutlineVersion++
+		updated.Research = webresearch.Clone(current.Research)
+		updated.CitationWarnings = webresearch.ApplyCitations(updated.Research, updated.Outline)
 		runs[id] = updated
 		finishReply(updated.ConversationID, updated.ReplyMessageID, updated)
 		if err := persist("outline_result", updated.ConversationID, []string{id}, updated.ReplyMessageID); err != nil {
@@ -1751,17 +2137,26 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 			http.Error(w, "任务状态或提纲版本已变更，请刷新页面。", http.StatusConflict)
 			return
 		}
+		meter, meterErr := newOutputMeter(options.membership, auth.CurrentUser(r.Context()))
+		if meterErr != nil {
+			mu.Unlock()
+			quotaHTTP(w, meterErr)
+			return
+		}
 
 		personalizedModel, personalizeErr := personalize(options, moonshot, auth.UserID(r.Context()), run.Requirements(), "create")
 		if personalizeErr != nil {
+			meter.settle()
 			mu.Unlock()
 			http.Error(w, "长期记忆读取失败，请重试。", 503)
 			return
 		}
+		personalizedModel = trackedModel(personalizedModel, options.membership, auth.UserID(r.Context()), nil, nil)
 		approved := run
 		var actionErr error
 		approved, actionErr = beginAction(run, fmt.Sprintf("确认提纲 V%d，生成正文", run.OutlineVersion))
 		if actionErr != nil {
+			meter.settle()
 			mu.Unlock()
 			http.Error(w, actionErr.Error(), 409)
 			return
@@ -1769,9 +2164,12 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		approved.Status = "running"
 		approved.Phase = "generating"
 		approved.Result = ""
+		approved.QuotaTruncated = false
+		approved.QuotaIssue = nil
 		runs[id] = approved
 
 		if err := persist("draft_start", approved.ConversationID, []string{id}, approved.ReplyMessageID); err != nil {
+			meter.settle()
 			runs[id] = run
 			failAction(approved, "无法保存正文生成状态，请重试。")
 			mu.Unlock()
@@ -1781,24 +2179,30 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		}
 		draftContext := writing.ContextFor(conversations[run.ConversationID], runs, false)
 		stream := newMessageStream()
+		stream.meter = meter
 		stream.stage("generating")
 		streams[id] = stream
 		execution := newRunExecution(r.Context(), approved.ReplyMessageID, stream, &run)
+		if meter != nil {
+			meter.cancel = execution.cancel
+		}
 		executions[id] = execution
 		draftModel := personalizedModel.WithContext(approved.PromptContext(draftContext)).WithExecution(execution.ctx, stream.appendText)
 		mu.Unlock()
 		go func(task writing.Run) {
 			defer execution.cancel()
+			defer meter.settle()
 			task.Research = webresearch.Clone(task.Research)
 			generated := writing.GenerateDraft(task, draftModel)
-			generated.Phase = "done"
-			if generated.Status == "failed" {
-				generated.Phase = "failed"
-			}
 			mu.Lock()
 			if executions[task.ID] != execution {
 				mu.Unlock()
 				return
+			}
+			meter.finish(&generated, stream)
+			generated.Phase = "done"
+			if generated.Status == "failed" {
+				generated.Phase = "failed"
 			}
 			previousActive := conversations[task.ConversationID].ActiveRunID
 			runs[task.ID] = generated
@@ -1820,6 +2224,7 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 				delete(streams, task.ID)
 			}
 			delete(executions, task.ID)
+			meter.settle()
 			mu.Unlock()
 			stream.end(generated.Status == "failed")
 		}(approved)
@@ -1835,5 +2240,5 @@ func NewConversationHandler(runs map[string]writing.Run, nextID int, conversatio
 		startDraft(w, r, "failed")
 	})
 
-	return mux
+	return membershipGuard(mux, options.membership)
 }

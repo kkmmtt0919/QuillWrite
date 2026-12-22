@@ -25,20 +25,41 @@ CREATE TABLE IF NOT EXISTS messages (conversation_id TEXT NOT NULL REFERENCES co
 CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, conversation_id TEXT NOT NULL, task_id TEXT NOT NULL, payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS runs_conversation ON runs(conversation_id);
 CREATE INDEX IF NOT EXISTS conversations_owner ON conversations(owner_id);
+CREATE TABLE IF NOT EXISTS material_refs (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, conversation_id TEXT NOT NULL, content_hash TEXT NOT NULL, name TEXT NOT NULL, format TEXT NOT NULL, pages INTEGER NOT NULL, characters INTEGER NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS material_refs_lookup ON material_refs(owner_id,conversation_id,content_hash);
 CREATE TABLE IF NOT EXISTS user_memory_settings (owner_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS user_memories (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, kind TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, source_conversation_id TEXT NOT NULL DEFAULT '', source_message_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(owner_id,kind,scope,name));
 CREATE INDEX IF NOT EXISTS user_memories_owner ON user_memories(owner_id);
 CREATE TABLE IF NOT EXISTS user_preferences (owner_id TEXT PRIMARY KEY, font_size INTEGER NOT NULL, send_key TEXT NOT NULL, context_enabled INTEGER NOT NULL, recent_turns INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, request_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('issue','suggestion')), description TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(owner_id,request_id));
 CREATE TABLE IF NOT EXISTS user_web_settings (owner_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS source_credibility (owner_id TEXT NOT NULL, domain TEXT NOT NULL, verified_count INTEGER NOT NULL DEFAULT 0, refuted_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner_id,domain));
 CREATE TABLE IF NOT EXISTS source_reviews (owner_id TEXT NOT NULL, url TEXT NOT NULL, domain TEXT NOT NULL, verdict INTEGER NOT NULL CHECK(verdict IN (-1,1)), reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(owner_id,url));
-CREATE INDEX IF NOT EXISTS source_reviews_domain ON source_reviews(owner_id,domain);
-PRAGMA user_version=4;`)
+CREATE INDEX IF NOT EXISTS source_reviews_domain ON source_reviews(owner_id,domain);`)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &SQLite{db: db}, nil
+	// Existing phase-one databases may predate the stored upload size.
+	rows, err := db.Query("SELECT size_bytes FROM material_refs LIMIT 0")
+	if err == nil {
+		rows.Close()
+	} else {
+		if _, err = db.Exec("ALTER TABLE material_refs ADD COLUMN size_bytes INTEGER NOT NULL DEFAULT 0"); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	s := &SQLite{db: db}
+	if err := s.initMembership(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec("PRAGMA user_version=6"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *SQLite) Close() error { return s.db.Close() }

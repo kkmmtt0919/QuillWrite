@@ -13,6 +13,36 @@ import (
 	"writing-workbench/internal/writing"
 )
 
+func TestEmptyConversationMessagesAreAnArray(t *testing.T) {
+	conversations := map[string]writing.Conversation{"legacy": {ID: "legacy"}}
+	h := NewConversationHandler(map[string]writing.Run{}, 1, conversations, 1, model.Moonshot{},
+		func(map[string]writing.Run, int, map[string]writing.Conversation, int) error { return nil })
+	request := func(method, path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
+		}
+		return w
+	}
+	var created writing.Conversation
+	if err := json.Unmarshal(request("POST", "/api/conversations", 201).Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{created.ID, "legacy"} {
+		path := "/api/conversations/" + id
+		var detail struct{ Conversation writing.Conversation }
+		if err := json.Unmarshal(request("GET", path, 200).Body.Bytes(), &detail); err != nil {
+			t.Fatal(err)
+		}
+		if messages := detail.Conversation.Messages; messages == nil || len(messages) != 0 {
+			t.Errorf("%s: expected empty message array, got %#v", id, messages)
+		}
+		request("DELETE", path, 204)
+	}
+}
+
 func TestConversationRenameDeleteAndRestart(t *testing.T) {
 	conversations := map[string]writing.Conversation{
 		"c1": {ID: "c1", OwnerID: "alice", Title: "原名", Messages: []writing.Message{{ID: "m1", Content: "原始输入", RunID: "1"}}},

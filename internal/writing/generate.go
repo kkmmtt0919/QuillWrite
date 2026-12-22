@@ -38,6 +38,7 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 		run.OutlineChanges = revision.Changes
 		run.OutlineVersion++
 		run.Status = "awaiting_outline_approval"
+		run.CitationWarnings = webresearch.ApplyCitations(run.Research, run.Outline)
 		return run
 	}
 	if run.Action == "revise_draft" {
@@ -56,7 +57,7 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 		if len(run.Evidence) > 0 {
 			run.CitationWarnings = citationWarnings(result, run.Evidence)
 		}
-		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, result)...)
+		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, run.Outline+"\n"+result)...)
 		return run
 	}
 	if run.Action == "approve" {
@@ -128,8 +129,8 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 	}
 	run.Outline = outline
 	run.CitationWarnings = warnings
-	if status == "completed" {
-		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, result)...)
+	if status == "completed" || status == "awaiting_outline_approval" {
+		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, outline+"\n"+result)...)
 	}
 	if outline != "" {
 		run.OutlineVersion = 1
@@ -138,6 +139,11 @@ func GenerateInitial(run Run, referenceText string, moonshot model.Moonshot) Run
 }
 
 func GenerateDraft(run Run, moonshot model.Moonshot) Run {
+	if run.WritingMode == "direct" && run.Outline == "" && run.TargetWords > 0 && run.TargetWords <= 400 {
+		if name := model.LightWritingModel(); name != "" {
+			moonshot = moonshot.WithModel(name)
+		}
+	}
 	started := time.Now()
 	result, err := moonshot.DraftFromOutline(run.Requirements(), run.Outline, run.Genre, run.TargetWords)
 	LogModelStage(run.ID, "生成正文", started, err)
@@ -155,7 +161,7 @@ func GenerateDraft(run Run, moonshot model.Moonshot) Run {
 	run.Result = result
 	if err == nil {
 		run.DocumentVersion++
-		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, result)...)
+		run.CitationWarnings = append(run.CitationWarnings, webresearch.ApplyCitations(run.Research, run.Outline+"\n"+result)...)
 	}
 	return run
 }

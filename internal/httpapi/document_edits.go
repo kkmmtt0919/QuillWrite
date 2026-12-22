@@ -12,6 +12,7 @@ import (
 
 	"writing-workbench/internal/auth"
 	"writing-workbench/internal/model"
+	"writing-workbench/internal/store"
 	"writing-workbench/internal/webresearch"
 	"writing-workbench/internal/writing"
 )
@@ -38,7 +39,7 @@ func documentVersion(run writing.Run) int {
 func registerDocumentEdits(mux *http.ServeMux, mu *measuredMutex, runs map[string]writing.Run,
 	conversations map[string]writing.Conversation, nextID *int, moonshot model.Moonshot,
 	busy func(string) bool, appendMessage func(string, string, string, string, string, int) string,
-	finishReply func(string, string, writing.Run), persist func(string, string, []string, ...string) error) {
+	finishReply func(string, string, writing.Run), persist func(string, string, []string, ...string) error, membership *store.SQLite) {
 	previews := map[string]documentPreview{} // Protected by mu. Previews are deliberately temporary.
 	prune := func() {
 		now := time.Now()
@@ -163,6 +164,12 @@ func registerDocumentEdits(mux *http.ServeMux, mu *measuredMutex, runs map[strin
 			http.Error(w, err.Error(), 422)
 			return
 		}
+		meter, err := newOutputMeter(membership, auth.CurrentUser(r.Context()))
+		if err != nil {
+			quotaHTTP(w, err)
+			return
+		}
+		defer meter.settle()
 		runes := []rune(base.Result)
 		start, end := input.Selection.Start-300, input.Selection.End+300
 		if start < 0 {
@@ -171,7 +178,7 @@ func registerDocumentEdits(mux *http.ServeMux, mu *measuredMutex, runs map[strin
 		if end > len(runes) {
 			end = len(runes)
 		}
-		replacement, err := moonshot.WithExecution(r.Context(), nil).SuggestSelection(input.Action,
+		replacement, err := trackedModel(moonshot, membership, auth.UserID(r.Context()), nil, nil).WithExecution(r.Context(), nil).SuggestSelection(input.Action,
 			string(runes[start:input.Selection.Start]), input.Selection.Text, string(runes[input.Selection.End:end]),
 			writing.SelectionReferences(base, input.Selection))
 		if err != nil {
@@ -181,6 +188,13 @@ func registerDocumentEdits(mux *http.ServeMux, mu *measuredMutex, runs map[strin
 		if _, err = writing.ReplaceSelection(base, input.Selection, replacement); err != nil {
 			http.Error(w, err.Error(), 422)
 			return
+		}
+		if meter != nil {
+			replacement, _, err = meter.replacement(replacement)
+			if err != nil {
+				quotaHTTP(w, err)
+				return
+			}
 		}
 		var random [24]byte
 		if _, err := rand.Read(random[:]); err != nil {
@@ -242,6 +256,18 @@ func registerDocumentEdits(mux *http.ServeMux, mu *measuredMutex, runs map[strin
 		saveVersion(w, base, base, text, "接受修改 · "+labels[p.action], change)
 	})
 	mux.HandleFunc("POST /api/conversations/{id}/document-edits/restore", func(w http.ResponseWriter, r *http.Request) {
+		if membership != nil {
+			u := auth.CurrentUser(r.Context())
+			m, err := membership.Membership(u.ID, u.Role == "guest", time.Now())
+			if err != nil {
+				quotaHTTP(w, err)
+				return
+			}
+			if m.Plan == "guest" {
+				writeJSON(w, 403, map[string]string{"error": "注册后可恢复历史版本。"})
+				return
+			}
+		}
 		var input struct {
 			documentTarget
 			SourceRunID string `json:"source_run_id"`

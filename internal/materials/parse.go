@@ -13,9 +13,12 @@ import (
 )
 
 const (
-	MaxFileBytes     = 2 << 20
-	MaxRequestBytes  = 8 << 20
-	maxDocumentBytes = 4 << 20
+	MaxFileBytes     = 20 << 20
+	MaxTotalBytes    = 50 << 20
+	MaxRequestBytes  = MaxTotalBytes + (1 << 20)
+	MaxFiles         = 5
+	MaxPages         = 100
+	maxDocumentBytes = 64 << 20
 )
 
 var ErrUnsupported = errors.New("unsupported file format")
@@ -24,11 +27,11 @@ var ErrTooLarge = errors.New("file too large")
 // Parse extracts readable text only; it never renders or executes document content.
 func Parse(filename string, data []byte) (string, error) {
 	if len(data) > MaxFileBytes {
-		return "", fmt.Errorf("%w: 单文件最多2 MiB", ErrTooLarge)
+		return "", fmt.Errorf("%w: 单文件最多20 MiB", ErrTooLarge)
 	}
 	var text string
 	switch strings.ToLower(path.Ext(filename)) {
-	case ".txt":
+	case ".txt", ".md":
 		data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 		if !utf8.Valid(data) || bytes.ContainsRune(data, 0) {
 			return "", errors.New("TXT编码无法读取，请保存为UTF-8编码后重新上传")
@@ -41,10 +44,10 @@ func Parse(filename string, data []byte) (string, error) {
 			return "", err
 		}
 	default:
-		return "", fmt.Errorf("%w: 仅支持TXT和DOCX；旧版DOC请另存为DOCX，暂不支持PDF", ErrUnsupported)
+		return "", fmt.Errorf("%w: 此格式需要通过附件处理服务读取", ErrUnsupported)
 	}
 	if strings.TrimSpace(text) == "" {
-		return "", errors.New("文件没有可提取的正文文字；图片文字暂不支持")
+		return "", errors.New("文件没有可提取的正文文字，请检查文件内容")
 	}
 	return text, nil
 }

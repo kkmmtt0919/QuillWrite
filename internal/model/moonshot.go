@@ -52,12 +52,16 @@ func sendMoonshotWithClient(messages []ChatMessage, effort string, client *http.
 }
 
 func sendMoonshotWithContext(ctx context.Context, messages []ChatMessage, effort string, client *http.Client, traces ...func(string, int)) (string, error) {
+	return sendMoonshotNamed(ctx, messages, effort, client, "kimi-k3.1-pro", traces...)
+}
+
+func sendMoonshotNamed(ctx context.Context, messages []ChatMessage, effort string, client *http.Client, name string, traces ...func(string, int)) (string, error) {
 	trace := func(event string, size int) {
 		if len(traces) > 0 && traces[0] != nil {
 			traces[0](event, size)
 		}
 	}
-	body := map[string]any{"model": "kimi-k3.1-pro", "messages": messages}
+	body := map[string]any{"model": name, "messages": messages}
 	if effort != "" {
 		body["reasoning_effort"] = effort
 	}
@@ -97,6 +101,9 @@ func sendMoonshotWithContext(ctx context.Context, messages []ChatMessage, effort
 	}
 
 	var reply struct {
+		Usage *struct {
+			Total int `json:"total_tokens"`
+		} `json:"usage"`
 		Choices []struct {
 			Message struct {
 				Content string `json:"content"`
@@ -105,6 +112,9 @@ func sendMoonshotWithContext(ctx context.Context, messages []ChatMessage, effort
 	}
 	if err := json.NewDecoder(res.Body).Decode(&reply); err != nil {
 		return "", fmt.Errorf("解析 Moonshot 响应: %w", err)
+	}
+	if reply.Usage != nil && reply.Usage.Total > 0 {
+		trace("model_tokens", reply.Usage.Total)
 	}
 	if len(reply.Choices) == 0 {
 		return "", errors.New("Moonshot 未返回改写结果")
@@ -121,6 +131,7 @@ func sendMoonshotWithContext(ctx context.Context, messages []ChatMessage, effort
 }
 
 type Moonshot struct {
+	modelName string
 	context   PromptContext
 	memories  []memory.Entry
 	client    *http.Client
@@ -129,6 +140,21 @@ type Moonshot struct {
 	ctx       context.Context
 	textDelta func(string)
 }
+
+// WithModel changes the model for this copy of the client only.
+func (m Moonshot) WithModel(name string) Moonshot {
+	m.modelName = strings.TrimSpace(name)
+	return m
+}
+
+func (m Moonshot) selectedModel() string {
+	if m.modelName != "" {
+		return m.modelName
+	}
+	return "kimi-k3.1-pro"
+}
+
+func LightWritingModel() string { return strings.TrimSpace(os.Getenv("QUILLWRITE_LIGHT_MODEL")) }
 
 // WithExecution scopes cancellation to this request. Only explicitly selected
 // plain-text methods use delta; structured model responses remain private.
@@ -198,7 +224,7 @@ func (m Moonshot) GenerateOutline(topic, genre string, words int) (string, error
 	prompt := "根据用户要求输出提纲。" + writingInstructions(genre, words) +
 		"提纲控制在约200字。用一行概括标题、读者和目标，再列3到4个编号章节。" +
 		"每节用一到两条短句写问题、关键要点或拟采用的例子。" +
-		"使用简短条目，不展开成文章段落，不编造资料。只输出提纲。"
+		"使用简短条目，不展开成文章段落，不编造资料。涉及已提供的网页事实时保留 [W1] 等来源编号。只输出提纲。"
 	return m.callTextWithEffort("outline", prompt, topic, "low")
 }
 

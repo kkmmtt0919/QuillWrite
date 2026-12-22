@@ -46,6 +46,7 @@ func logStage(id, stage string, elapsed time.Duration, calls int64) {
 }
 
 type messageStream struct {
+	meter       *outputMeter
 	mu          sync.Mutex
 	phase       string
 	text        strings.Builder
@@ -84,6 +85,10 @@ func (s *messageStream) appendText(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
+		return
+	}
+	text = s.meter.consume(text)
+	if text == "" {
 		return
 	}
 	s.phase = "generating"

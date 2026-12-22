@@ -41,6 +41,8 @@ func detectIntent(input string) string {
 	mode, conflict := ExplicitWritingMode(input)
 	create = create || (!rewrite && !synthesize && !conflict && mode == "direct" && matchesAny(input, "正文", "成稿", "字", "文章")) ||
 		(!rewrite && !synthesize && !conflict && mode == "outline" && matchesAny(input, "写", "生成") && matchesAny(input, "字", "文章", "通知"))
+	create = create || ClearLightWriting(input) || (!rewrite && !synthesize && !conflict &&
+		((mode == "direct" && matchesAny(input, "写完", "成稿", "正文")) || mode == "outline"))
 
 	switch {
 	case rewrite && (synthesize || create):

@@ -2,6 +2,34 @@ package intent
 
 import "testing"
 
+func TestRequestedWritingPaths(t *testing.T) {
+	for _, tc := range []struct {
+		input, mode string
+		local       bool
+	}{
+		{"写一篇穿搭科普短文", "direct", true},
+		{"简单介绍一下三明治穿衣法", "direct", true},
+		{"写一段适合朋友圈的文字", "direct", true},
+		{"写一篇300字的文章", "direct", true},
+		{"写一份详细的行业研究报告", "outline", true},
+		{"写一篇3000字的论文", "outline", true},
+		{"先给我列个提纲", "outline", true},
+		{"直接写完，不要提纲", "direct", true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			_, _, mode := CreateOptions(tc.input)
+			if mode != tc.mode || ClearWriting(tc.input) != tc.local {
+				t.Fatalf("mode=%s local=%v", mode, ClearWriting(tc.input))
+			}
+		})
+	}
+	for _, input := range []string{"联网写一篇300字的文章", "写一篇关于今天新闻的短文", "润色这篇短文", "如何写提纲"} {
+		if ClearWriting(input) {
+			t.Errorf("ambiguous or search-dependent request routed locally: %s", input)
+		}
+	}
+}
+
 func TestCreateOptions(t *testing.T) {
 	for _, tc := range []struct {
 		input, genre, mode string

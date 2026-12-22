@@ -15,9 +15,9 @@ async function main(){
       const conversation={id:'c1',title:'稿件',active_run_id:'1',memory:{enabled:true,recent_turns:6},
         messages:[{id:'u1',role:'user',content:'写稿',run_id:'1'},{id:'a1',role:'assistant',kind:'reply',content:original,run_id:'1'}]};
       let pendingPreview=null;
-      const addVersion=(text,parent)=>{
+      const addVersion=(text,parent,kind)=>{
         const id=String(Object.keys(runs).length+1),reply='a'+id;
-        runs[id]={...runs[parent],id,parent_run_id:parent,document_version:runs[parent].document_version+1,reply_message_id:reply,result:text,action:'selection_edit'};
+        runs[id]={...runs[parent],id,parent_run_id:parent,document_version:runs[parent].document_version+1,reply_message_id:reply,result:text,action:kind,document_change:{kind,source_run_id:parent}};
         conversation.active_run_id=id;
         conversation.messages.push({id:'u'+id,role:'user',kind:'action',content:'修改',run_id:id},{id:reply,role:'assistant',kind:'reply',content:text,run_id:id});
         return id;
@@ -38,11 +38,11 @@ async function main(){
         if(p.endsWith('/document-edits/accept')){
           accepts.push(req.postDataJSON());const base=runs[conversation.active_run_id],s=pendingPreview.selection;
           const points=Array.from(base.result),text=points.slice(0,s.start).join('')+'新句。[1.1]'+points.slice(s.end).join('');
-          return route.fulfill({json:{run_id:addVersion(text,base.id),document_version:2}});
+          return route.fulfill({json:{run_id:addVersion(text,base.id,'selection_edit'),document_version:2}});
         }
         if(p.endsWith('/document-edits/restore')){
           const input=req.postDataJSON();restores.push(input);
-          return route.fulfill({json:{run_id:addVersion(runs[input.source_run_id].result,input.base_run_id),document_version:3}});
+          return route.fulfill({json:{run_id:addVersion(runs[input.source_run_id].result,input.base_run_id,'restore'),document_version:3}});
         }
         return route.fulfill({status:404,body:''});
       });
@@ -50,15 +50,32 @@ async function main(){
       await page.locator('[data-message-id="a1"] .draft-body').waitFor();
       async function select(runID,text){
         await page.locator('[data-document-run-id="'+runID+'"]').scrollIntoViewIfNeeded();
-        await page.evaluate(({runID,text})=>{
-          const body=document.querySelector('[data-document-run-id="'+runID+'"]'),all=body.textContent,start=all.lastIndexOf(text);
+        await page.evaluate(({runID,text,all})=>{
+          const body=document.querySelector('[data-document-run-id="'+runID+'"]'),start=all.lastIndexOf(text);
           if(start<0)throw Error('selection missing');
-          const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT),nodes=[];let node;
-          while(node=walker.nextNode())nodes.push(node);
-          const locate=offset=>{for(const n of nodes){if(offset<=n.length)return [n,offset];offset-=n.length;}throw Error('offset');};
+          const nodes=[];
+          function visit(n){
+            if(n.nodeType===Node.TEXT_NODE)nodes.push({node:n,length:n.length});
+            else if(n.matches?.('.citation-ref'))nodes.push({node:n,length:n.dataset.citationId.length+2,link:true});
+            else for(const child of n.childNodes)visit(child);
+          }
+          visit(body);
+          const locate=offset=>{
+            for(const part of nodes){
+              if(offset<=part.length){
+                if(!part.link)return [part.node,offset];
+                const parent=part.node.parentNode,index=Array.prototype.indexOf.call(parent.childNodes,part.node);
+                if(offset===0)return [parent,index];
+                if(offset===part.length)return [parent,index+1];
+                throw Error('partial citation');
+              }
+              offset-=part.length;
+            }
+            throw Error('offset');
+          };
           const [a,x]=locate(start),[b,y]=locate(start+text.length),range=document.createRange();
           range.setStart(a,x);range.setEnd(b,y);const sel=getSelection();sel.removeAllRanges();sel.addRange(range);
-        },{runID,text});
+        },{runID,text,all:runs[runID].result});
         await page.locator('#selection-toolbar').waitFor({state:'visible'});
       }
       await select('1','重复句。[1.1]');

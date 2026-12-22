@@ -27,6 +27,25 @@ type User struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`
 }
+
+// Users returns public account identities for administration. Credentials stay private.
+func (m *Manager) Users() []User {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	users := make([]User, 0, len(m.data.Users))
+	for _, a := range m.data.Users {
+		users = append(users, a.User)
+	}
+	return users
+}
+
+func (m *Manager) UserByID(id string) (User, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.data.Users[id]
+	return a.User, ok
+}
+
 type account struct {
 	User
 	Salt         string `json:"salt,omitempty"`
@@ -303,4 +322,5 @@ type contextKey struct{}
 func WithUser(ctx context.Context, user User) context.Context {
 	return context.WithValue(ctx, contextKey{}, user)
 }
-func UserID(ctx context.Context) string { u, _ := ctx.Value(contextKey{}).(User); return u.ID }
+func UserID(ctx context.Context) string    { u, _ := ctx.Value(contextKey{}).(User); return u.ID }
+func CurrentUser(ctx context.Context) User { u, _ := ctx.Value(contextKey{}).(User); return u }

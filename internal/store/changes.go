@@ -23,16 +23,19 @@ type ConversationChange struct {
 
 // Changes contains only the rows affected by one logical operation.
 type Changes struct {
-	Reason              string
-	LockWait            time.Duration
-	NextID              int
-	NextConversationID  int
-	Conversations       []ConversationChange
-	Runs                []writing.Run
-	DeleteConversations []string
-	DeleteRuns          []string
-	MemoryOwner         string
-	Memory              *memory.Change
+	Reason               string
+	LockWait             time.Duration
+	NextID               int
+	NextConversationID   int
+	Conversations        []ConversationChange
+	Runs                 []writing.Run
+	DeleteConversations  []string
+	DeleteRuns           []string
+	MaterialOwner        string
+	MaterialConversation string
+	KeepMaterialIDs      []string
+	MemoryOwner          string
+	Memory               *memory.Change
 }
 
 // ApplyChanges commits conversation, run, counter and optional memory changes together.
@@ -42,6 +45,12 @@ func (s *SQLite) ApplyChanges(changes Changes) error {
 		return err
 	}
 	defer tx.Rollback()
+	for _, id := range changes.KeepMaterialIDs {
+		result, err := tx.Exec("UPDATE material_refs SET expires=0 WHERE owner_id=? AND conversation_id=? AND id=? AND (expires=0 OR expires>?)", changes.MaterialOwner, changes.MaterialConversation, id, time.Now().Unix())
+		if err := requireOneRow(result, err, "material reference"); err != nil {
+			return err
+		}
+	}
 	if changes.Memory != nil {
 		if _, err := applyMemoryTx(tx, changes.MemoryOwner, *changes.Memory); err != nil {
 			return fmt.Errorf("save memory: %w", err)
@@ -53,6 +62,9 @@ func (s *SQLite) ApplyChanges(changes Changes) error {
 		}
 	}
 	for _, id := range changes.DeleteConversations {
+		if _, err := tx.Exec("DELETE FROM material_refs WHERE conversation_id=?", id); err != nil {
+			return fmt.Errorf("delete materials: %w", err)
+		}
 		if _, err := tx.Exec("DELETE FROM conversations WHERE id=?", id); err != nil {
 			return fmt.Errorf("delete conversation: %w", err)
 		}
