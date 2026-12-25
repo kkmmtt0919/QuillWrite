@@ -14,6 +14,12 @@ import (
 //go:embed admin.html
 var adminPage string
 
+//go:embed admin.css
+var adminCSS string
+
+//go:embed admin.js
+var adminJS string
+
 func WithMembership(db *store.SQLite, accounts *auth.Manager) HandlerOption {
 	return func(o *handlerOptions) { o.membership = db; o.accounts = accounts }
 }
@@ -64,56 +70,22 @@ func registerMembership(mux *http.ServeMux, o handlerOptions) {
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(adminPage))
 	})
-	mux.HandleFunc("GET /api/admin/overview", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/admin/assets/{file}", func(w http.ResponseWriter, r *http.Request) {
 		if !admin(w, r) {
 			return
 		}
-		users := o.accounts.Users()
-		registered := 0
-		// Include pre-existing accounts that have never opened the workbench.
-		for _, u := range users {
-			if u.Role != "guest" {
-				registered++
-			}
-			if err := db.EnsureAccess(u.ID, time.Now()); err != nil {
-				membershipError(w, err)
-				return
-			}
-		}
-		stats, err := db.AdminStats(time.Now())
-		if err != nil {
-			membershipError(w, err)
-			return
-		}
-		stats["registered"] = registered
-		lists, err := db.AdminLists()
-		if err != nil {
-			membershipError(w, err)
-			return
-		}
-		writeJSON(w, 200, map[string]any{"stats": stats, "lists": lists, "users": users})
-	})
-	mux.HandleFunc("GET /api/admin/accounts/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		u, ok := o.accounts.UserByID(r.PathValue("id"))
-		if !ok {
+		switch r.PathValue("file") {
+		case "admin.css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			_, _ = w.Write([]byte(adminCSS))
+		case "admin.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = w.Write([]byte(adminJS))
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		m, err := db.Membership(u.ID, u.Role == "guest", time.Now())
-		if err != nil {
-			membershipError(w, err)
-			return
-		}
-		usage, err := db.AdminAccount(u.ID)
-		if err != nil {
-			membershipError(w, err)
-			return
-		}
-		writeJSON(w, 200, map[string]any{"user": u, "membership": m, "usage": usage})
 	})
+	registerAdminViews(mux, db, o.accounts, admin)
 	mux.HandleFunc("POST /api/admin/change", func(w http.ResponseWriter, r *http.Request) {
 		if !admin(w, r) {
 			return

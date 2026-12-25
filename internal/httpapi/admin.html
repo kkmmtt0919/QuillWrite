@@ -1,30 +1,29 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>翎书管理后台</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f6f2e9;color:#293a30;font:15px/1.6 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:24px}h1,h2{font-family:serif}section{background:#fffdf6;border:1px solid #ded6c4;border-radius:14px;padding:18px;margin:14px 0}button,input,select,textarea{font:inherit;border:1px solid #bdb6a3;border-radius:7px;padding:7px;background:#fffdf6;color:inherit}button{cursor:pointer;background:#e6e9d9}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #526b45}table{border-collapse:collapse;width:100%;text-align:left}td,th{border-bottom:1px solid #e3ddce;padding:7px;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll{overflow:auto}label{display:inline-flex;flex-direction:column;gap:3px;margin:5px}a{color:#395c3b}#status{min-height:1.5em}.grid{display:flex;gap:10px;flex-wrap:wrap}
-</style><main><a href="/">返回工作台</a><h1>翎书管理后台</h1><p id="status" role="status"></p>
-<section><h2>运营统计</h2><div id="stats"></div></section>
-<section><h2>账号与用量</h2><form id="lookup"><label>按账号 ID 查询<input id="lookup-id" required></label><button>查询</button></form><div class="scroll"><table><thead><tr><th>账号</th><th>身份</th><th>状态</th><th>操作</th></tr></thead><tbody id="accounts"></tbody></table></div><pre id="usage"></pre></section>
-<section><h2>账号操作</h2><form id="change"><label>账号 ID<input id="target" required></label><label>操作<select id="action"><option value="grant">开通或延长 Pro</option><option value="revoke">撤销 Pro</option><option value="adjust">补额度</option><option value="freeze">冻结或解冻</option><option value="test">测试权限</option></select></label><label>月数 / 补充数量<input id="amount" type="number" min="1" value="1"></label><label>资源<select id="resource"><option value="writing">写作</option><option value="research">联网</option><option value="pages">页数</option></select></label><label>冻结<select id="frozen"><option value="true">冻结</option><option value="false">解冻</option></select></label><label>测试档<select id="test"><option value="">无</option><option value="guest">游客</option><option value="free">免费版</option><option value="pro">Pro</option></select></label><label><span>测试免扣</span><input id="exempt" type="checkbox"></label><button>保存变更</button></form></section>
-<section><h2>套餐配置</h2><form id="plan"></form></section>
-<section><h2>用户反馈</h2><div id="feedback"></div></section><section><h2>变更记录</h2><div id="audit"></div></section></main>
-<script>
-const $=id=>document.getElementById(id);
-async function api(path,body){const r=await fetch('/api/admin/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const v=await r.json();if(!r.ok)throw Error(v.error||'操作失败');return v}
-const labels={writing:'写作字数',research:'联网次数',pages:'文件页数',multi_files:'单次文件数',chars_per_page:'非分页每页字符',monthly_price:'月付价格（元）',year_price:'年付价格（元）',early_price:'早鸟年付价格（元）',early_enabled:'启用早鸟价',guest:'游客',free:'免费版',pro:'翎书 Pro',admin:'管理员'};
-function status(s){$('status').textContent=s}
-function show(id,v){$(id).textContent=JSON.stringify(v,null,2)}
-function cell(tr,t){const c=document.createElement('td');c.textContent=t;tr.append(c);return c}
-function list(id,values){const root=$(id);root.replaceChildren();for(const v of values){const p=document.createElement('pre');p.textContent=JSON.stringify(v,null,2);root.append(p)}}
-function stats(s){const root=$('stats');root.replaceChildren();for(const [label,value] of [['注册账号',s.registered],['近 30 天活跃身份',s.active_30d],['手动开通的有效 Pro',s.manual_pro]]){const p=document.createElement('p');p.textContent=label+'：'+value;root.append(p)}for(const c of s.costs||[]){const p=document.createElement('p');const names={model_tokens:'模型 Token',model_tokens_unknown:'模型用量未知的调用',search:'搜索请求',ocr:'OCR 页数'};p.textContent=(names[c.category]||c.category)+'：'+c.quantity+'，成本 '+(c.unknown?'未获取':(c.cost_microyuan/1000000)+' 元');root.append(p)}}
-$('lookup').onsubmit=async e=>{e.preventDefault();try{const id=$('lookup-id').value.trim();$('target').value=id;show('usage',await api('accounts/'+encodeURIComponent(id)))}catch(e){status(e.message)}};
-async function load(){try{const d=await api('overview');stats(d.stats);const users=new Map(d.users.map(u=>[u.id,u]));$('accounts').replaceChildren();
-for(const a of d.lists.accounts){const u=users.get(a.owner);const tr=document.createElement('tr');cell(tr,(u?.username||'未知')+' '+a.owner);cell(tr,a.role+(a.test_plan?' / 测试 '+a.test_plan:''));cell(tr,a.frozen?'冻结':'正常');const c=cell(tr,'');const b=document.createElement('button');b.textContent='查看';b.onclick=async()=>{try{$('target').value=a.owner;show('usage',await api('accounts/'+encodeURIComponent(a.owner)))}catch(e){status(e.message)}};c.append(b);$('accounts').append(tr)}
-list('feedback',d.lists.feedback);list('audit',d.lists.audit);
-const form=$('plan');form.replaceChildren();
-for(const item of d.lists.plans){const p=item.payload;const box=document.createElement('section');const title=document.createElement('h3');title.textContent=labels[p.name]||p.name;box.append(title);const fields={};
-for(const k of ['writing','research','pages','multi_files','chars_per_page','monthly_price','year_price','early_price','early_enabled']){const label=document.createElement('label');label.textContent=labels[k];const i=document.createElement('input');i.type=k==='early_enabled'?'checkbox':'number';if(i.type==='checkbox')i.checked=p[k];else{i.min=0;i.value=p[k]||0}fields[k]=i;label.append(i);box.append(label)}
-const b=document.createElement('button');b.type='button';b.textContent='保存套餐';b.onclick=async()=>{const plan={name:p.name};for(const [k,i] of Object.entries(fields))plan[k]=i.type==='checkbox'?i.checked:Number(i.value);try{await api('change',{action:'plan',plan});status('套餐已保存');await load()}catch(e){status(e.message)}};box.append(b);form.append(box)}
-}catch(e){status(e.message)}}
-$('change').onsubmit=async e=>{e.preventDefault();const action=$('action').value,amount=Number($('amount').value);try{await api('change',{action,target:$('target').value.trim(),months:amount,amount,resource:$('resource').value,frozen:$('frozen').value==='true',test_plan:$('test').value,test_exempt:$('exempt').checked});status('变更已保存');await load()}catch(e){status(e.message)}};
-load();
-</script></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>翎书 · 管理后台</title>
+  <link rel="stylesheet" href="/api/admin/assets/admin.css">
+  <script src="/api/admin/assets/admin.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <button id="nav-toggle" class="icon-button" type="button" aria-label="折叠菜单" aria-controls="admin-nav" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">翎</span><strong>翎书管理后台</strong></div>
+    <div class="top-actions"><span id="admin-identity">正在读取管理员</span><a href="/">返回工作台 ↗</a></div>
+  </header>
+  <button id="nav-scrim" aria-label="关闭导航" hidden></button>
+  <aside id="admin-nav" class="sidebar" aria-label="后台导航"><nav id="nav-links"></nav></aside>
+  <main id="main" tabindex="-1"><div id="page" aria-live="polite"></div></main>
+  <dialog id="detail" class="drawer" aria-labelledby="detail-title">
+    <div class="drawer-head"><h2 id="detail-title">用户详情</h2><button id="detail-close" class="icon-button" aria-label="关闭详情">×</button></div>
+    <div id="detail-body" class="drawer-body"></div>
+  </dialog>
+  <dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">确认变更</h2><p id="confirm-text"></p>
+    <div class="actions"><button id="confirm-cancel">取消</button><button id="confirm-ok" class="primary">确认保存</button></div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -62,7 +62,7 @@ PRAGMA user_version=5;`); e != nil {
 		if e = s.db.QueryRow("SELECT COUNT(size_bytes) FROM material_refs").Scan(&n); e != nil {
 			t.Fatal(e)
 		}
-		if e = s.db.QueryRow("PRAGMA user_version").Scan(&n); e != nil || n != 6 {
+		if e = s.db.QueryRow("PRAGMA user_version").Scan(&n); e != nil || n != 7 {
 			t.Fatalf("schema version %d %v", n, e)
 		}
 		if e = s.RecoverMembership(); e != nil {
@@ -207,13 +207,13 @@ func TestMembershipIdentityTransitionsAndAdmin(t *testing.T) {
 	if e := s.RecordCost("u", "op", "model_tokens", 42, nil); e != nil {
 		t.Fatal(e)
 	}
-	stats, e := s.AdminStats(now)
-	if e != nil || stats["manual_pro"] != 1 {
+	stats, e := s.AdminSummary(30, now)
+	if e != nil || stats["active_pro"] != int64(1) {
 		t.Fatal(stats, e)
 	}
-	lists, e := s.AdminLists()
-	if e != nil || len(lists["audit"].([]map[string]any)) < 5 {
-		t.Fatal(lists, e)
+	audit, e := s.AdminAudit(AdminQuery{})
+	if e != nil || audit.Total < 5 {
+		t.Fatal(audit, e)
 	}
 }
 func TestMembershipPendingAcrossUpgrade(t *testing.T) {

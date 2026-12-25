@@ -84,8 +84,21 @@ CREATE TABLE IF NOT EXISTS usage_logs(operation TEXT NOT NULL, resource TEXT NOT
 CREATE INDEX IF NOT EXISTS usage_logs_owner ON usage_logs(owner,created);
 CREATE TABLE IF NOT EXISTS membership_audit(id TEXT PRIMARY KEY, actor TEXT NOT NULL, target TEXT NOT NULL, action TEXT NOT NULL, at INTEGER NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS usage_costs(operation TEXT NOT NULL, category TEXT NOT NULL, owner TEXT NOT NULL, quantity INTEGER NOT NULL, cost_microyuan INTEGER, at INTEGER NOT NULL, PRIMARY KEY(operation,category));
+CREATE TABLE IF NOT EXISTS admin_directory(owner TEXT PRIMARY KEY, username TEXT NOT NULL, nickname TEXT NOT NULL, auth_role TEXT NOT NULL, registered_at INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS admin_directory_registered ON admin_directory(registered_at,auth_role);
+CREATE TABLE IF NOT EXISTS admin_activity(owner TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY(owner,day));
+CREATE INDEX IF NOT EXISTS admin_activity_day ON admin_activity(day,owner);
+CREATE TABLE IF NOT EXISTS admin_metadata(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS feedback_resolution(id TEXT PRIMARY KEY REFERENCES feedback(id), status TEXT NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS feedback_created_julian ON feedback(julianday(created_at));
+CREATE INDEX IF NOT EXISTS usage_logs_created ON usage_logs(created,owner);
+CREATE INDEX IF NOT EXISTS usage_costs_at ON usage_costs(at,owner);
+CREATE INDEX IF NOT EXISTS membership_audit_at ON membership_audit(at);
 `)
 	if err != nil {
+		return err
+	}
+	if _, err = s.db.Exec("INSERT OR IGNORE INTO admin_metadata(key,value) VALUES('activity_start',?)", time.Now().Unix()); err != nil {
 		return err
 	}
 	rows, err := s.db.Query("SELECT scope FROM usage_counters LIMIT 0")
@@ -154,6 +167,12 @@ func (s *SQLite) TouchAccess(owner string, now time.Time) error {
 		return ErrAccess
 	}
 	_, err := s.db.Exec(`INSERT INTO user_access(owner,first_seen,last_active) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET last_active=excluded.last_active WHERE last_active<excluded.last_active-60`, owner, now.Unix(), now.Unix())
+	if err != nil {
+		return err
+	}
+	n := now.In(beijing)
+	day := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, beijing).Unix()
+	_, err = s.db.Exec("INSERT OR IGNORE INTO admin_activity(owner,day) VALUES(?,?)", owner, day)
 	return err
 }
 func (s *SQLite) EnsureAccess(owner string, now time.Time) error {

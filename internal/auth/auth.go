@@ -22,10 +22,11 @@ const sessionLifetime = 7 * 24 * time.Hour
 const passwordIterations = 600000
 
 type User struct {
-	Nickname string `json:"nickname,omitempty"`
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	RegisteredAt int64  `json:"registered_at,omitempty"`
+	Nickname     string `json:"nickname,omitempty"`
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	Role         string `json:"role"`
 }
 
 // Users returns public account identities for administration. Credentials stay private.
@@ -64,12 +65,31 @@ type attempt struct {
 	Until time.Time
 }
 type Manager struct {
-	mu       sync.Mutex
-	path     string
-	data     state
-	attempts map[string]attempt
-	AdminID  string
+	mu               sync.Mutex
+	path             string
+	data             state
+	attempts         map[string]attempt
+	AdminID          string
+	directoryVersion uint64
 }
+
+// DirectorySnapshot contains public identities only. The version changes when
+// account details change, including registration and nickname edits.
+func (m *Manager) DirectorySnapshot() (uint64, []User) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	users := make([]User, 0, len(m.data.Users))
+	for _, a := range m.data.Users {
+		users = append(users, a.User)
+	}
+	return m.directoryVersion, users
+}
+func (m *Manager) DirectoryVersion() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.directoryVersion
+}
+
 type failure struct {
 	message string
 	status  int
@@ -88,7 +108,7 @@ func Open(path string) (*Manager, error) {
 		if err != nil {
 			return nil, err
 		}
-		a, err := makeAccount(User{ID: id, Username: "admin", Role: "user"}, "123456")
+		a, err := makeAccount(User{ID: id, Username: "admin", Role: "user", RegisteredAt: time.Now().Unix()}, "123456")
 		if err != nil {
 			return nil, err
 		}
@@ -150,6 +170,9 @@ func (m *Manager) commit(next state) error {
 	}
 	if err := os.Rename(m.path+".tmp", m.path); err != nil {
 		return err
+	}
+	if !maps.Equal(m.data.Users, next.Users) {
+		m.directoryVersion++
 	}
 	m.data = next
 	return nil
@@ -250,6 +273,7 @@ func (m *Manager) register(username, password, oldToken string) (User, string, e
 	}
 	user.Username = username
 	user.Role = "user"
+	user.RegisteredAt = time.Now().Unix()
 	a, err := makeAccount(user, password)
 	if err != nil {
 		return User{}, "", err

@@ -37,18 +37,18 @@ func TestTrackedModelUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	usage, err := db.AdminAccount("user")
-	if err != nil || len(usage.Costs) != 2 {
-		t.Fatalf("costs=%v err=%v", usage.Costs, err)
+	costs, err := db.AdminCosts("user", 0, 0)
+	if err != nil || len(costs) != 2 {
+		t.Fatalf("costs=%v err=%v", costs, err)
 	}
 	quantities := map[string]any{}
-	for _, c := range usage.Costs {
+	for _, c := range costs {
 		quantities[c["category"].(string)] = c["quantity"]
-		if c["unknown"] != 1 {
+		if c["unknown"] != int64(1) {
 			t.Fatalf("expected unknown monetary cost: %v", c)
 		}
 	}
-	if quantities["model_tokens"] != 42 || quantities["model_tokens_unknown"] != 1 {
+	if quantities["model_tokens"] != int64(42) || quantities["model_tokens_unknown"] != int64(1) {
 		t.Fatal(quantities)
 	}
 }

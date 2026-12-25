@@ -114,6 +114,17 @@ func TestMembershipWorkbench(t *testing.T) {
 	request(admin, "POST", "/api/auth/login", map[string]string{"username": "admin", "password": "123456"}, 200)
 	request(admin, "GET", "/admin", nil, 200)
 	request(admin, "GET", "/api/admin/overview", nil, 200)
+	for _, path := range []string{"/api/admin/identity", "/api/admin/summary?days=7", "/api/admin/accounts", "/api/admin/memberships", "/api/admin/usage", "/api/admin/costs", "/api/admin/plans", "/api/admin/feedback", "/api/admin/audit", "/api/admin/accounts/" + reg.User.ID, "/api/admin/assets/admin.js"} {
+		request(client, "GET", path, nil, 403)
+		request(admin, "GET", path, nil, 200)
+	}
+	request(client, "POST", "/api/admin/feedback/missing/status", map[string]string{"status": "resolved"}, 403)
+	request(admin, "GET", "/api/admin/usage?from=not-a-date", nil, 400)
+	// Test-tier access never grants the administrator role.
+	request(admin, "POST", "/api/admin/change", map[string]any{"action": "test", "target": reg.User.ID, "test_plan": "pro", "test_exempt": true}, 200)
+	request(client, "GET", "/api/admin/summary", nil, 403)
+	request(client, "POST", "/api/admin/change", map[string]any{"action": "freeze", "target": reg.User.ID, "frozen": true}, 403)
+	request(admin, "POST", "/api/admin/change", map[string]any{"action": "test", "target": reg.User.ID}, 200)
 	var membership store.Membership
 	decode(request(client, "GET", "/api/membership", nil, 200), &membership)
 	p := membership.Plans[1]

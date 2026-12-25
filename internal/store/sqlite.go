@@ -55,7 +55,7 @@ CREATE INDEX IF NOT EXISTS source_reviews_domain ON source_reviews(owner_id,doma
 		db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec("PRAGMA user_version=6"); err != nil {
+	if _, err := db.Exec("PRAGMA user_version=7"); err != nil {
 		db.Close()
 		return nil, err
 	}
